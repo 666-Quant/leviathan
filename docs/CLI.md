@@ -1,13 +1,13 @@
 # CLI Reference
 
-Binary: `novate` (`novate --help`, `novate --version`).
+Binary: `leviathan` (`leviathan --help`, `leviathan --version`).
 
 ## Commands
 
-### `novate run`
+### `leviathan run`
 
 ```bash
-novate run --spec strategy.json --data data.scid [--out out/] [flags]
+leviathan run --spec strategy.json --data data.scid [--out out/] [flags]
 ```
 
 Flags:
@@ -33,16 +33,16 @@ Flags:
 
 Without `--out`, prints the full result JSON to stdout (unless `--quiet`).
 
-### `novate validate`
+### `leviathan validate`
 
 Same arguments and behavior as `run`; sets `validate_mode: true` in
 `result.json`. Intended for full validation runs (walk-forward, stress, MC,
 DSR/PBO, Gate A/B). Exit code 2 when Gate A or Gate B fails.
 
-### `novate bench`
+### `leviathan bench`
 
 ```bash
-novate bench --scid /path/MESZ24-CME.scid [--bars 4000000] [--start 0] [--json] [--out file.json]
+leviathan bench --scid /path/MESZ24-CME.scid [--bars 4000000] [--start 0] [--json] [--out file.json]
 ```
 
 - Requires a real `.scid` file (no synthetic data).
@@ -53,25 +53,25 @@ novate bench --scid /path/MESZ24-CME.scid [--bars 4000000] [--start 0] [--json] 
 - Outputs one JSON line: `bars`, `trades`, `equity_end`, `equity_sha256`,
   `timings_ms` (`load`, `signals`, `simulate`, `total`), `peak_rss_mb`.
 
-### `novate inspect`
+### `leviathan inspect`
 
 ```bash
-novate inspect --data file.scid --records 5 [--json]
-novate inspect --data file.depth --records 5
-novate inspect --data bars.parquet --json
+leviathan inspect --data file.scid --records 5 [--json]
+leviathan inspect --data file.depth --records 5
+leviathan inspect --data bars.parquet --json
 ```
 
 Prints header/count/first/last/sample for `.scid`, count + validated sample for
 `.depth`, and rows/validation info for `.parquet` (bar schemas validated; other
 Parquet outputs report row count and columns).
 
-### `novate schema`
+### `leviathan schema`
 
 ```bash
-novate schema --kind spec
-novate schema --kind output
-novate schema --kind trade
-novate schema --kind option
+leviathan schema --kind spec
+leviathan schema --kind output
+leviathan schema --kind trade
+leviathan schema --kind option
 ```
 
 ## Exit codes
@@ -87,9 +87,9 @@ novate schema --kind option
 
 | Variable | Effect |
 |---|---|
-| `NOVATE_NO_CACHE=1` | disable L1 bar cache |
-| `NOVATE_CACHE_DIR` | override cache directory (default `.novate-cache`) |
-| `NOVATE_REAL_SCID` | path used by optional real-data parity test |
+| `LEVIATHAN_NO_CACHE=1` | disable L1 bar cache |
+| `LEVIATHAN_CACHE_DIR` | override cache directory (default `.leviathan-cache`) |
+| `LEVIATHAN_REAL_SCID` | path used by optional real-data parity test |
 
 ## Example output files
 

@@ -55,7 +55,7 @@ table untouched. Row count must be non-empty; column lengths must agree.
 Strict schema: every struct uses `deny_unknown_fields`; unknown fields, wrong
 types, non-finite numbers, unknown symbols without metadata, invalid timeframe
 or unsupported execution mode fail with exit code 3. Full JSON Schema:
-`novate schema --kind spec`.
+`leviathan schema --kind spec`.
 
 Example:
 
@@ -110,7 +110,7 @@ Notes:
 
 ## Outputs
 
-`result.json` (schema: `novate schema --kind output`) top-level keys:
+`result.json` (schema: `leviathan schema --kind output`) top-level keys:
 `engine`, `engine_version`, `spec_id`, `spec_hash`, `data_fingerprint`,
 `backend`, `execution`, `symbols`, `bars`, `n_trades`,
 `initial_cash_total_usd`, `net_pnl_usd`, `equity_end`, `equity_sha256`,
@@ -137,7 +137,7 @@ Float64, `exit_price` Float64, `qty` Float64, `fees` Float64, `pnl` Float64,
 
 `log.txt`: one-line run summary.
 
-## Options positions JSON (`novate schema --kind option`)
+## Options positions JSON (`leviathan schema --kind option`)
 
 ```json
 {
@@ -154,13 +154,13 @@ Float64, `exit_price` Float64, `qty` Float64, `fees` Float64, `pnl` Float64,
 }
 ```
 
-Used by `novate run` with `execution.mode = "options"` and `--options <file>`;
+Used by `leviathan run` with `execution.mode = "options"` and `--options <file>`;
 settlement underlying price is the last real close of `--data`.
 
 ## Disposable L1 bar cache
 
-- Enabled for `.scid` bar loads unless `--no-cache` or `NOVATE_NO_CACHE=1`.
-- Cache directory: `.novate-cache` (override `NOVATE_CACHE_DIR`).
+- Enabled for `.scid` bar loads unless `--no-cache` or `LEVIATHAN_NO_CACHE=1`.
+- Cache directory: `.leviathan-cache` (override `LEVIATHAN_CACHE_DIR`).
 - Key: SHA-256 of source path, byte size, mtime ns, slice start/limit and cache
   schema version (`NVCACHE1`).
 - Atomic write (`tmp` + rename); corrupt/mismatched cache is a miss and is

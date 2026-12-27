@@ -6,8 +6,8 @@ Initial public release.
 
 ### Added
 
-- Pure-Rust workspace: `novate-core`, `novate-data`, `novate-strategy`,
-  `novate-metrics`, `novate-cli` (`novate` binary), `novate-ffi` (optional C ABI).
+- Pure-Rust workspace: `leviathan-core`, `leviathan-data`, `leviathan-strategy`,
+  `leviathan-metrics`, `leviathan-cli` (`leviathan` binary), `leviathan-ffi` (optional C ABI).
 - Stage 2 bar engine: latency queue, high-first brackets, stop rejection,
   slippage/fee accounting, shared-equity `risk_pct` sizing, synthetic
   end-of-data close, multi-symbol shared account.

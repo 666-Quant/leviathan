@@ -1,0 +1,22 @@
+[package]
+name = "leviathan-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "leviathan"
+path = "src/main.rs"
+
+[dependencies]
+leviathan-core = { workspace = true }
+leviathan-data = { workspace = true }
+leviathan-strategy = { workspace = true }
+leviathan-metrics = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+sha2 = { workspace = true }
+rayon = { workspace = true }

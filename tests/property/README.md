@@ -1,6 +1,6 @@
 # Property tests
 
 Randomized property tests live next to their crates:
-- `crates/novate-core/tests/property_engine.rs`
-- `crates/novate-strategy/tests/property_rules.rs`
-- `crates/novate-data/tests/parsers.rs`
+- `crates/leviathan-core/tests/property_engine.rs`
+- `crates/leviathan-strategy/tests/property_rules.rs`
+- `crates/leviathan-data/tests/parsers.rs`

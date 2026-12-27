@@ -4,20 +4,20 @@
 
 | Crate | Modules | Responsibility |
 |---|---|---|
-| `novate-core` | `engine`, `tick`, `l2`, `options`, `types`, `bitset` | Deterministic Stage 2 bar engine, tick engine, L2 book/features/VWAP primitives, option metadata/Greeks/settlement, fixed-point helpers, signal bitsets |
-| `novate-data` | `scid`, `depth`, `parquet_io`, `calendar`, `cache` | Zero-copy `.scid` header/record validation, `.depth` reader, Parquet bar/equity/trade I/O, CME trading calendar, disposable L1 cache |
-| `novate-strategy` | `spec`, `features`, `rules` | Strict spec v1, CME instrument presets/resolution, risk `rr` resolution, feature registry/derived features, rule tokenizer/parser/AST/stack bytecode VM |
-| `novate-metrics` | `lib` | Metrics, monthly returns, drawdown episodes, Gate A/B, walk-forward splits, deterministic PRNG, Monte Carlo block bootstrap, DSR, PBO/CSCV |
-| `novate-cli` | `main`, `pipeline`, `bench`, `l2`, `schema` | `novate` binary and end-to-end orchestration |
-| `novate-ffi` | `lib` | Optional C ABI (`novate_stage2_version`, `novate_stage2_run`, `novate_stage2_free`) |
+| `leviathan-core` | `engine`, `tick`, `l2`, `options`, `types`, `bitset` | Deterministic Stage 2 bar engine, tick engine, L2 book/features/VWAP primitives, option metadata/Greeks/settlement, fixed-point helpers, signal bitsets |
+| `leviathan-data` | `scid`, `depth`, `parquet_io`, `calendar`, `cache` | Zero-copy `.scid` header/record validation, `.depth` reader, Parquet bar/equity/trade I/O, CME trading calendar, disposable L1 cache |
+| `leviathan-strategy` | `spec`, `features`, `rules` | Strict spec v1, CME instrument presets/resolution, risk `rr` resolution, feature registry/derived features, rule tokenizer/parser/AST/stack bytecode VM |
+| `leviathan-metrics` | `lib` | Metrics, monthly returns, drawdown episodes, Gate A/B, walk-forward splits, deterministic PRNG, Monte Carlo block bootstrap, DSR, PBO/CSCV |
+| `leviathan-cli` | `main`, `pipeline`, `bench`, `l2`, `schema` | `leviathan` binary and end-to-end orchestration |
+| `leviathan-ffi` | `lib` | Optional C ABI (`leviathan_stage2_version`, `leviathan_stage2_run`, `leviathan_stage2_free`) |
 
 ## Data flow
 
-1. **Spec parse** (`novate-strategy::spec`): strict JSON with `deny_unknown_fields`
+1. **Spec parse** (`leviathan-strategy::spec`): strict JSON with `deny_unknown_fields`
    on every struct; unknown fields, non-finite numbers, bad timeframe or unknown
    symbols without instrument metadata fail with exit code 3. Spec hash is
    `sha256(canonical_json(spec))`.
-2. **Data load** (`novate-data`):
+2. **Data load** (`leviathan-data`):
    - `.scid`: header validation (signature, record size, header size, trailing
      record), streaming read (`File` chunks) into columnar `f64` arrays for
      memory-bounded runs; `mmap` reader for inspect/random access.
@@ -25,20 +25,20 @@
      validated; extra `Float64` columns are preserved as feature columns.
    - multi-symbol: per-symbol validation, strict calendar alignment via timestamp
      intersection; empty intersection fails closed.
-3. **Feature/signal pass** (`novate-strategy`): only requested features plus
+3. **Feature/signal pass** (`leviathan-strategy`): only requested features plus
    identifiers referenced by rules are materialized. Base L1 columns are always
    present; rolling/session/day features are computed in one causal O(n) pass;
    rule bytecode is evaluated per symbol into 0/1 masks and packed into bitsets.
-4. **Execution** (`novate-core`): the bar engine consumes shared timestamps,
+4. **Execution** (`leviathan-core`): the bar engine consumes shared timestamps,
    per-symbol OHLC slices and four signal bitsets. Tick mode aggregates `.scid`
    records into timeframe buckets for bars/signals and replays the raw records as
    ticks through the tick engine. L2 mode replays `.depth` records into per-bar
    L2 feature columns.
-5. **Metrics/validation** (`novate-metrics`): normalized equity (`equity /
+5. **Metrics/validation** (`leviathan-metrics`): normalized equity (`equity /
    total_init`), CME day-end indices, period ends, trade PnLs and OOS cut feed
    the metric dictionary; validation extras (stress, Monte Carlo, walk-forward,
    DSR, PBO) are optional per spec.
-6. **Output** (`novate-cli`): `result.json`, `equity.parquet`,
+6. **Output** (`leviathan-cli`): `result.json`, `equity.parquet`,
    `trades.parquet`, `log.txt` (when `--out` is given); console summary or full
    JSON otherwise.
 

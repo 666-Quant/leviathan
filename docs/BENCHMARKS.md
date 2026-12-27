@@ -7,7 +7,7 @@
 - OS: Debian Linux 6.12.122 x86_64
 - Build: `cargo build --release` (opt-level 3, LTO fat, codegen-units 1, panic abort, strip symbols)
 - Data: real `MESZ24-CME.scid` (27,949,516 records, 1,117,980,696 bytes), records from start of file
-- Command: `./target/release/novate bench --scid /path/MESZ24-CME.scid --bars N`
+- Command: `./target/release/leviathan bench --scid /path/MESZ24-CME.scid --bars N`
   (single-threaded engine, deterministic reference signal pattern, MES metadata)
 
 ## Results (warm page cache, repeated runs)
@@ -48,13 +48,13 @@ Real `MESZ24-CME.scid`, 20,000 bars, MES metadata (tick 0.25, tick_value 1.25,
 multiplier 5.0, precision 2), stop 16 / target 32 ticks, fee 0.94 USD/side,
 slippage 1 tick, latency 2 ms, fixed 1 contract, init cash 100,000 USD:
 
-- Novate: 274 trades, raw equity SHA-256
+- Leviathan: 274 trades, raw equity SHA-256
   `4b5deba7e41a1768ac405b49b517b30d5beba5a5ec459408fc43791d81e8a7d4`.
 - Oracle (`stage2_exact.py`): 274 trades, same equity SHA-256; every trade field
   matches (`tests/real_data/mesz24_20k_expected.json`).
-- CLI `novate run` with rule spec (`tests/real_data/mesz24_spec.json`):
+- CLI `leviathan run` with rule spec (`tests/real_data/mesz24_spec.json`):
   274 trades, same equity hash, verified by the optional test
-  `NOVATE_REAL_SCID=/path/MESZ24-CME.scid cargo test -p novate-cli --test golden_cli real_mesz24`.
+  `LEVIATHAN_REAL_SCID=/path/MESZ24-CME.scid cargo test -p leviathan-cli --test golden_cli real_mesz24`.
 
 ## Reproducible runner
 

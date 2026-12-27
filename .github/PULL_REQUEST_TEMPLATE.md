@@ -4,7 +4,7 @@
 - [ ] `cargo test --workspace`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo fmt --all -- --check`
-- [ ] Real-data parity run if execution/data changed (`NOVATE_REAL_SCID=...`)
+- [ ] Real-data parity run if execution/data changed (`LEVIATHAN_REAL_SCID=...`)
 
 ## Checklist
 - [ ] No Python added to the repo

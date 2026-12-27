@@ -522,6 +522,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "leviathan-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "leviathan-core",
+ "leviathan-data",
+ "leviathan-metrics",
+ "leviathan-strategy",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "leviathan-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "leviathan-data"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "chrono",
+ "memmap2",
+ "parquet",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "leviathan-ffi"
+version = "0.1.0"
+dependencies = [
+ "leviathan-core",
+ "leviathan-data",
+ "leviathan-metrics",
+ "leviathan-strategy",
+ "serde_json",
+]
+
+[[package]]
+name = "leviathan-metrics"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "leviathan-core",
+ "serde",
+]
+
+[[package]]
+name = "leviathan-strategy"
+version = "0.1.0"
+dependencies = [
+ "leviathan-core",
+ "leviathan-data",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -552,73 +619,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83faa42c0a078c393f6b29d5db232d8be22776a891f8f56e5284faee4a20b327"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "novate-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "novate-core",
- "novate-data",
- "novate-metrics",
- "novate-strategy",
- "rayon",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "novate-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "novate-data"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-schema",
- "chrono",
- "memmap2",
- "parquet",
- "serde",
- "sha2",
-]
-
-[[package]]
-name = "novate-ffi"
-version = "0.1.0"
-dependencies = [
- "novate-core",
- "novate-data",
- "novate-metrics",
- "novate-strategy",
- "serde_json",
-]
-
-[[package]]
-name = "novate-metrics"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "novate-core",
- "serde",
-]
-
-[[package]]
-name = "novate-strategy"
-version = "0.1.0"
-dependencies = [
- "novate-core",
- "novate-data",
- "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

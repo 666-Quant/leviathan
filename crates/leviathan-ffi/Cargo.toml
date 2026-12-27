@@ -1,0 +1,19 @@
+[package]
+name = "leviathan-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "leviathan_stage2"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+leviathan-core = { workspace = true }
+leviathan-data = { workspace = true }
+leviathan-strategy = { workspace = true }
+leviathan-metrics = { workspace = true }
+serde_json = { workspace = true }

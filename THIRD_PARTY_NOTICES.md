@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Novate is licensed under the MIT License (see `LICENSE`).
+Leviathan is licensed under the MIT License (see `LICENSE`).
 
 **No source code from RaptorBT, NautilusTrader, hftbacktest, Barter-rs,
 KolibriBT or any other backtester is included in this repository.** Those

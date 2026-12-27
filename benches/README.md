@@ -1,6 +1,6 @@
 # Benchmarks
 
-Repeatable benchmark runner for `novate bench` on real Sierra `.scid` data:
+Repeatable benchmark runner for `leviathan bench` on real Sierra `.scid` data:
 
 ```bash
 cargo build --release

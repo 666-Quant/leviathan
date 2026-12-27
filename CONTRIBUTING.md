@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for improving Novate.
+Thanks for improving Leviathan.
 
 ## Ground rules
 
@@ -24,7 +24,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build --release
-NOVATE_REAL_SCID=/path/MESZ24-CME.scid cargo test -p novate-cli --test golden_cli
+LEVIATHAN_REAL_SCID=/path/MESZ24-CME.scid cargo test -p leviathan-cli --test golden_cli
 ```
 
 ## Pull requests

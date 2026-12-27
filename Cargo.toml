@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/novate-core",
-    "crates/novate-data",
-    "crates/novate-strategy",
-    "crates/novate-metrics",
-    "crates/novate-cli",
-    "crates/novate-ffi",
+    "crates/leviathan-core",
+    "crates/leviathan-data",
+    "crates/leviathan-strategy",
+    "crates/leviathan-metrics",
+    "crates/leviathan-cli",
+    "crates/leviathan-ffi",
 ]
 
 [workspace.package]
@@ -14,7 +14,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["666-Quant"]
-repository = "https://github.com/666-Quant/novate"
+repository = "https://github.com/666-Quant/leviathan"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -27,10 +27,10 @@ arrow-schema = "60.2"
 parquet = { version = "60.2", default-features = false, features = ["arrow", "snap", "zstd"] }
 rayon = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-novate-core = { path = "crates/novate-core" }
-novate-data = { path = "crates/novate-data" }
-novate-strategy = { path = "crates/novate-strategy" }
-novate-metrics = { path = "crates/novate-metrics" }
+leviathan-core = { path = "crates/leviathan-core" }
+leviathan-data = { path = "crates/leviathan-data" }
+leviathan-strategy = { path = "crates/leviathan-strategy" }
+leviathan-metrics = { path = "crates/leviathan-metrics" }
 
 [profile.release]
 opt-level = 3

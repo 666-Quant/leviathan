@@ -85,7 +85,7 @@ volatility or < 3 observations => `null`.
 
 ## PBO / CSCV
 
-`novate run --pbo-matrix matrix.json` with
+`leviathan run --pbo-matrix matrix.json` with
 `validation.pbo = {max_combos, seed}`: matrix is T observations x N strategies
 (rows equal length, finite). CSCV splits T into S even blocks (prefer 8; largest
 even <= min(8, T)), enumerates/samples up to `max_combos` balanced in-sample

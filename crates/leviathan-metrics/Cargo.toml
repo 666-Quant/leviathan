@@ -1,0 +1,16 @@
+[package]
+name = "leviathan-metrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "leviathan_metrics"
+path = "src/lib.rs"
+
+[dependencies]
+leviathan-core = { workspace = true }
+serde = { workspace = true }
+chrono = { workspace = true }

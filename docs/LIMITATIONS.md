@@ -80,7 +80,7 @@
 ### Integration
 
 - The private `orderflow-backtest` desk keeps its current `nautilus-v2`
-  production backend; Novate is integrated through the adapter/CLI contract (see
+  production backend; Leviathan is integrated through the adapter/CLI contract (see
   `docs/INTEGRATION.md`) and dual-run cutover is not yet forced.
 - `orderflow-backtest` raw `.scid`/`.depth` files are not committed to this
   public repo; `tests/real_data/` contains only oracle summaries and a spec.

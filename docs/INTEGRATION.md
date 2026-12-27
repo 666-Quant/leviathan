@@ -1,23 +1,23 @@
 # Integration with `orderflow-backtest`
 
-Novate is an independent public repo (`666-Quant/novate`). The private
+Leviathan is an independent public repo (`666-Quant/leviathan`). The private
 `orderflow-backtest` research desk remains the Stage 1 / orchestration / UI
 system and keeps `nautilus-v2` as its current production Stage 2 backend.
 
 ## Planned backend contract
 
-- New Stage 2 backend name: `novate`.
-- The desk worker calls the `novate` binary as a subprocess:
+- New Stage 2 backend name: `leviathan`.
+- The desk worker calls the `leviathan` binary as a subprocess:
 
 ```bash
-novate run \
+leviathan run \
   --spec <job>/strategy.json \
   --data <symbol1.scid> [--data <symbol2.scid> ...] \
-  --out <job>/novate_out/
+  --out <job>/leviathan_out/
 ```
 
 - Inputs:
-  - `strategy.json` in strict Novate spec v1 (worker converts its internal
+  - `strategy.json` in strict Leviathan spec v1 (worker converts its internal
     strategy card / selected params into this JSON; the worker owns any
     YAML/JSON conversion).
   - Real `.scid` (or feature `.parquet`) paths, one per symbol in `spec.symbols`
@@ -36,18 +36,18 @@ novate run \
   `3` input/data validation error, `4` runtime error. The worker maps non-zero
   codes to job failure/verdict rather than parsing stderr.
 
-## Optional C ABI (no Python runtime in Novate)
+## Optional C ABI (no Python runtime in Leviathan)
 
-`novate-ffi` builds `libnovate_stage2.so` / `.dylib` / `novate_stage2.dll`:
+`leviathan-ffi` builds `libleviathan_stage2.so` / `.dylib` / `leviathan_stage2.dll`:
 
 ```c
-const char *novate_stage2_version(void);
-int novate_stage2_run(const char *spec_json, const char *data_path,
+const char *leviathan_stage2_version(void);
+int leviathan_stage2_run(const char *spec_json, const char *data_path,
                       char *err_buf, size_t err_len, char **out_json);
-void novate_stage2_free(char *ptr);
+void leviathan_stage2_free(char *ptr);
 ```
 
-`out_json` is allocated by the library (free with `novate_stage2_free`) and
+`out_json` is allocated by the library (free with `leviathan_stage2_free`) and
 contains the core result JSON (`metrics`, gates, `trades`). The ABI is optional;
 the primary integration is the CLI subprocess.
 
@@ -55,29 +55,29 @@ the primary integration is the CLI subprocess.
 
 A thin desk-side adapter (kept in `orderflow-backtest`, not in this repo) should:
 
-1. Convert the selected strategy card + params into Novate spec v1 JSON
+1. Convert the selected strategy card + params into Leviathan spec v1 JSON
    (features, rules, risk stop/target/`rr`, costs, execution latency/mode,
    `full_sample`, validation settings, instrument overrides if symbols are not
    in the preset table).
-2. Invoke `novate` with the real data paths and `--out`.
+2. Invoke `leviathan` with the real data paths and `--out`.
 3. Read `result.json`; map `metrics`/`trades` to the existing
    `stage2_nautilus.json` / pipeline schema; copy `equity.parquet` and
    `trades.parquet` into the strategy results directory.
-4. Record `backend: "novate"` and keep `nautilus-v2` as fallback/oracle.
+4. Record `backend: "leviathan"` and keep `nautilus-v2` as fallback/oracle.
 
 ## Cutover criteria (dual-run)
 
-1. All Novate golden parity tests pass (`cargo test --workspace --release`).
+1. All Leviathan golden parity tests pass (`cargo test --workspace --release`).
 2. Real `MESZ24-CME.scid` 20k bar slice: 274/274 trades and bit-exact equity vs
    the Stage 2 oracle (verified in this repo; see `docs/BENCHMARKS.md`).
 3. 4M bar warm benchmark meets the target in `docs/BENCHMARKS.md`.
 4. Gate A/B, DSR/PBO, MC and stress outputs match the desk's existing Stage 2
    results within the desk's documented comparison tolerances (trade-by-trade
    and equity bit-exact expected for single-symbol bar runs).
-5. At least one week of dual-run (`novate` vs `nautilus-v2`) on real desk jobs
+5. At least one week of dual-run (`leviathan` vs `nautilus-v2`) on real desk jobs
    shows no unexplained differences.
 
-Until cutover completes, `nautilus-v2` stays production; Novate remains
+Until cutover completes, `nautilus-v2` stays production; Leviathan remains
 available for parallel verification. This repository does not modify the
 `orderflow-backtest` production worker or SierraChart services.
 

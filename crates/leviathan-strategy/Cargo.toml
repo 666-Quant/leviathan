@@ -1,0 +1,18 @@
+[package]
+name = "leviathan-strategy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "leviathan_strategy"
+path = "src/lib.rs"
+
+[dependencies]
+leviathan-core = { workspace = true }
+leviathan-data = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }

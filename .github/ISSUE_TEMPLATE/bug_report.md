@@ -4,7 +4,7 @@ about: Report a reproducible bug or parity mismatch
 ---
 
 ## Environment
-- Novate version:
+- Leviathan version:
 - OS / arch:
 - Rust version:
 

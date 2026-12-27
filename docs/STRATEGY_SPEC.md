@@ -57,7 +57,7 @@ Whitelisted functions:
 | `cross_above(a, b)`, `cross_below(a, b)` | 2 | boolean 0/1 series |
 
 Compilation: tokenizer -> recursive-descent parser -> AST -> stack bytecode
-(`Instr` enum in `novate-strategy::rules`). Evaluation resolves columns as
+(`Instr` enum in `leviathan-strategy::rules`). Evaluation resolves columns as
 borrowed slices and treats constants/params as scalars; intermediate results are
 owned `Vec<f64>`. Final masks are 0/1 bytes packed into `BitSet`s by the CLI.
 
@@ -103,5 +103,5 @@ L2 example:
 
 ## Determinism
 
-Same spec + same data + same Novate version yields bit-identical `trades` and
+Same spec + same data + same Leviathan version yields bit-identical `trades` and
 raw equity (captured by `equity_sha256` in `result.json`).

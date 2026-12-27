@@ -20,7 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build release
-        run: cargo build --release --bin novate
+        run: cargo build --release --bin leviathan
       - name: Run benchmark (real .scid when provided)
         shell: bash
         run: |
@@ -28,7 +28,7 @@ jobs:
           if [ -n "${{ inputs.scid_path }}" ] && [ -f "${{ inputs.scid_path }}" ]; then
             IFS=',' read -ra SIZES <<< "${{ inputs.bars }}"
             for n in "${SIZES[@]}"; do
-              ./target/release/novate bench --scid "${{ inputs.scid_path }}" --bars "$n"
+              ./target/release/leviathan bench --scid "${{ inputs.scid_path }}" --bars "$n"
             done
           else
             echo "No real .scid path supplied; benchmark skipped (no synthetic performance claims)."
