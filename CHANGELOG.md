@@ -4,6 +4,13 @@
 
 ### Added / fixed
 
+- Clean Stage 2 canonical semantics: trade records now store the actually
+  closed quantity on partial closes (entry fee allocated proportionally); locked
+  by `tests/golden/partial_close_qty/` (the `same_bar_flip`/real MNQ overlap
+  scenario). Dual-run report added at `docs/DUAL_RUN_REPORT.md` documenting the
+  Nautilus v2 bridge divergence (`crates/nautilus-bridge` needs repair or
+  retirement from the cutover oracle).
+
 - Real-data tick parity: legacy-compatible `.scid` tick bar aggregation (mid
   OHLC per bucket) and optional real `MESZ24-CME.scid` first-20k-record test
   matching `rust-ticks` on 3,705/3,705 trades + metrics, plus a portable

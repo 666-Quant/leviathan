@@ -448,7 +448,7 @@ impl<'a> Sim<'a> {
         self.trades.push(RawTrade {
             symbol_idx: si,
             side: pos.side,
-            qty: pos.qty,
+            qty: q,
             entry_ts: pos.entry_ts,
             exit_ts: ts,
             entry_price: pos.entry_price,

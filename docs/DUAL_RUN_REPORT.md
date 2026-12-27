@@ -24,12 +24,17 @@ Date: 2026-12-27
 |---|---:|---:|---:|---:|---:|---:|
 | Nautilus v2 bridge (`crates/nautilus-bridge`) | 3,826 | 82,758.86 | -17.2411 | -2.3521 | 0.4964 | 0.3492 |
 | Leviathan (`leviathan run`) | 4,073 | 82,944.46 | -17.0555 | -2.3515 | 0.4535 | 0.3472 |
-| Legacy `stage2_exact.py` | 4,073 | 82,944.46 | -17.0555 | -2.3515 | 0.4535 | 0.3472 |
+| Clean canonical oracle (`stage2_exact` + closed-qty fix) | 4,073 | 82,944.46 | -17.0555 | -2.3515 | 0.4535 | 0.3472 |
 
-- **Leviathan == `stage2_exact.py`:** 4,073/4,073 trades identical (all legacy
-  fields), metric dictionary identical; equity max abs diff `1.46e-11` (only
-  normalized-parquet round-trip) — trades and metrics match the legacy oracle.
+- **Leviathan == clean canonical oracle:** 4,073/4,073 trades identical (including
+  the closed-quantity fix), metric dictionary identical; equity max abs diff
+  `1.46e-11` (only normalized-parquet round-trip).
 - **Nautilus v2 bridge differs** from both on this real strategy.
+- Canonical decision (selected 2026-12-27): **clean Stage 2 semantics** =
+  legacy state machine + trade `quantity` records the **actually closed**
+  quantity (partial close) + clean bracket/partial-close accounting; Nautilus v2
+  bridge is not treated as a bug-for-bug oracle. It must be repaired to the clean
+  contract or removed from the cutover acceptance oracle.
 
 ## First divergence
 
@@ -37,10 +42,9 @@ First difference at trade index **69** (bar ts `1797209110000000000`,
 2026-12-14 03:11:50 UTC):
 
 - Nautilus v2: LONG qty 2, entry 26724.75, exit 26743.12, `pnl_usd = 69.72`
-- Legacy/Leviathan: LONG qty 2, entry 26724.75, exit 26743.12, `pnl_usd = 34.86`
-- Legacy/Leviathan then records a second trade for the remaining 1 contract at
-  26734.13 (`pnl_usd = 16.88`); Nautilus aggregates the position close and
-  reports one trade with full-position PnL.
+- Clean/Leviathan: closed partial LONG qty 1 at 26743.12, `pnl_usd = 34.86`,
+  then the remaining 1 contract at 26734.13 (`pnl_usd = 16.88`).
+- The clean quantity fix is locked by `tests/golden/partial_close_qty/`.
 
 Triggering sequence: a bracket stop closes a position on the same bar where a
 stale pending exit order and a new entry order overlap; both orders fill on the
@@ -51,13 +55,11 @@ legacy `stage2-rs` / Leviathan).
 
 ## Implication for cutover
 
-- Leviathan currently satisfies its documented parity contract against the
-  legacy Stage 2 oracle (`stage2_exact.py`) and synthetic golden fixtures.
-- Strict zero-difference dual-run against the **production Nautilus v2 bridge**
-  fails on this real strategy until either:
-  1. the desk decides legacy `stage2_exact` semantics are canonical and fixes the
-     Nautilus v2 bridge/strategy to match, or
-  2. Leviathan replicates NautilusTrader's overlapping-order/position-close
-     semantics (and golden tests are extended with this scenario).
-- A desk-side decision is required; no engine change was made to hide the
-  difference.
+- Leviathan satisfies the **clean canonical Stage 2 contract** and golden
+  fixtures; the closed-quantity/partial-close fix is implemented and tested.
+- Strict zero-difference against the current Nautilus v2 bridge is no longer
+  the cutover oracle criterion for this edge case; the bridge must either be
+  repaired to match the clean contract (candidate path) or be retired in favor
+  of Leviathan after dual-run validation against the clean oracle.
+- No engine behavior beyond the documented clean contract was changed to hide
+  the difference.

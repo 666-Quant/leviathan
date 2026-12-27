@@ -49,7 +49,12 @@ fixtures in `tests/golden/`.
    bracket/bracket/open info.
 7. Bracket creation: after an entry fill, target/stop levels are derived from
    the actual fill price (`fill ± ticks*tick_size`) and sent with
-   `ready_ts = fill_ts + latency_ns`.
+   `ready_ts = fill_ts + latency_ns`. Bracket qty is the entry order qty;
+   same-side adds average into the position. Partial closes record a trade with
+   the **actually closed quantity `q`** (entry fee allocated by `q/pos.qty`),
+   not the pre-close position quantity. Stale pending orders remain in the
+   pending-order queue until filled/cancelled under the legacy Stage 2 state
+   machine (clean canonical semantics v1.1).
 8. Bracket delivery:
    - at delivery, if the stop is already through the market at book close
      (long `close <= stop`, short `close >= stop`) the stop is rejected and
