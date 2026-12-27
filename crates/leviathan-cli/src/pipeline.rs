@@ -1376,6 +1376,17 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
     );
 
     if args.dry_run {
+        let signal_counts: Vec<Value> = masks
+            .iter()
+            .map(|m| {
+                json!({
+                    "long_entry": m.le.iter().filter(|&&v| v != 0).count(),
+                    "long_exit": m.lx.iter().filter(|&&v| v != 0).count(),
+                    "short_entry": m.se.iter().filter(|&&v| v != 0).count(),
+                    "short_exit": m.sx.iter().filter(|&&v| v != 0).count(),
+                })
+            })
+            .collect();
         let summary = json!({
             "dry_run": true,
             "engine": "leviathan",
@@ -1387,6 +1398,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
             "stop_ticks": stop,
             "target_ticks": target,
             "features_ms": round_ms(features_ms),
+            "signal_counts": signal_counts,
         });
         if !args.quiet {
             println!(

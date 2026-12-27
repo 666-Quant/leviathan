@@ -37,6 +37,50 @@ fn i64_col(batch: &RecordBatch, name: &str) -> Result<Vec<i64>, String> {
     Ok(arr.values().to_vec())
 }
 
+/// Extract any numeric Arrow column as Float64 values (integer feature
+/// columns such as `trade_count` are common in desk feature bars).
+fn numeric_col_f64(batch: &RecordBatch, name: &str) -> Result<Vec<f64>, String> {
+    use arrow_array::{
+        Float32Array, Int16Array, Int32Array, Int64Array, Int8Array, UInt16Array, UInt32Array,
+        UInt64Array, UInt8Array,
+    };
+    let idx = batch
+        .schema()
+        .index_of(name)
+        .map_err(|_| format!("parquet: missing column {name}"))?;
+    let col = batch.column(idx);
+    macro_rules! conv {
+        ($ty:ty, $name:expr) => {{
+            let arr = col
+                .as_any()
+                .downcast_ref::<$ty>()
+                .ok_or_else(|| format!("parquet: column {name} type mismatch"))?;
+            Ok(arr.values().iter().map(|&v| v as f64).collect())
+        }};
+    }
+    match col.data_type() {
+        DataType::Float64 => {
+            let arr = col
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .ok_or_else(|| format!("parquet: column {name} type mismatch"))?;
+            Ok(arr.values().to_vec())
+        }
+        DataType::Float32 => conv!(Float32Array, "f32"),
+        DataType::Int64 => conv!(Int64Array, "i64"),
+        DataType::Int32 => conv!(Int32Array, "i32"),
+        DataType::Int16 => conv!(Int16Array, "i16"),
+        DataType::Int8 => conv!(Int8Array, "i8"),
+        DataType::UInt64 => conv!(UInt64Array, "u64"),
+        DataType::UInt32 => conv!(UInt32Array, "u32"),
+        DataType::UInt16 => conv!(UInt16Array, "u16"),
+        DataType::UInt8 => conv!(UInt8Array, "u8"),
+        other => Err(format!(
+            "parquet: column {name} has unsupported extra-column type {other:?}"
+        )),
+    }
+}
+
 /// Read a feature-bars Parquet file with required columns `ts_event`, `open`,
 /// `high`, `low`, `close` and optional `volume`, `buy_vol`, `sell_vol`,
 /// `num_trades`. Any additional Float64 columns (L2 features, precomputed
@@ -102,8 +146,20 @@ pub fn read_bars_parquet_with_extras(
             if BASE.contains(&name.as_str()) {
                 continue;
             }
-            if matches!(field.data_type(), DataType::Float64) {
-                let col = f64_col(&batch, name)?;
+            if matches!(
+                field.data_type(),
+                DataType::Float64
+                    | DataType::Float32
+                    | DataType::Int64
+                    | DataType::Int32
+                    | DataType::Int16
+                    | DataType::Int8
+                    | DataType::UInt64
+                    | DataType::UInt32
+                    | DataType::UInt16
+                    | DataType::UInt8
+            ) {
+                let col = numeric_col_f64(&batch, name)?;
                 extras.entry(name.clone()).or_default().extend(col);
             }
         }
