@@ -20,17 +20,17 @@ repository = "https://github.com/666-Quant/leviathan"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
-memmap2 = "0.5"
+memmap2 = "0.9"
 clap = { version = "4", features = ["derive"] }
 arrow-array = "60.2"
 arrow-schema = "60.2"
 parquet = { version = "60.2", default-features = false, features = ["arrow", "snap", "zstd"] }
 rayon = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-leviathan-core = { path = "crates/leviathan-core" }
-leviathan-data = { path = "crates/leviathan-data" }
-leviathan-strategy = { path = "crates/leviathan-strategy" }
-leviathan-metrics = { path = "crates/leviathan-metrics" }
+leviathan-core = { version = "0.1.0", path = "crates/leviathan-core" }
+leviathan-data = { version = "0.1.0", path = "crates/leviathan-data" }
+leviathan-strategy = { version = "0.1.0", path = "crates/leviathan-strategy" }
+leviathan-metrics = { version = "0.1.0", path = "crates/leviathan-metrics" }
 
 [profile.release]
 opt-level = 3
