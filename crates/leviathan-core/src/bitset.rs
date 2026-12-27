@@ -72,6 +72,15 @@ impl BitSet {
         (self.words[i >> 6] >> (i & 63)) & 1 != 0
     }
 
+    /// Fast unchecked bit read used by the hot engine after length validation.
+    #[inline(always)]
+    pub(crate) fn get_fast(&self, i: usize) -> bool {
+        debug_assert!(i < self.len);
+        // Safety: callers validate signals.len() == n and iterate i < n; the
+        // bitset words vector is non-empty whenever len > 0.
+        unsafe { (*self.words.get_unchecked(i >> 6) >> (i & 63)) & 1 != 0 }
+    }
+
     /// Number of set bits.
     pub fn count(&self) -> usize {
         self.words.iter().map(|w| w.count_ones() as usize).sum()

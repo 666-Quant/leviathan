@@ -44,14 +44,18 @@ signal pattern, single-threaded engine.
 
 | Slice | Time (warm cache) | Timings | Peak RSS | Trades |
 |---:|---:|---|---:|---:|
-| 20,000 bars | **5.0 ms** | load 2.1 ms / signals 0.2 ms / simulate 2.7 ms | 5.3 MB | 274 |
-| 1,000,000 bars | **148 ms** | load 43.5 ms / signals 5.3 ms / simulate 99.3 ms | 50.7 MB | 1,786 |
-| 4,000,000 bars | **466–631 ms** (recent final runs 485–578 ms) | load 176–208 ms / signals 21–32 ms / simulate 244–398 ms | 190–195 MB | 4,654 |
+| 20,000 bars | **3.4–3.6 ms** | load 1.5 ms / signals 0.2 ms / simulate 1.6–1.8 ms | 6.1 MB | 274 |
+| 1,000,000 bars | **73–85 ms** | load 22–27 ms / signals 5.8 ms / simulate 45–52 ms | 64.9 MB | 1,786 |
+| 4,000,000 bars | **278–321 ms** | load 84–100 ms / signals 22–30 ms / simulate 169–190 ms | 204 MB | 4,654 |
 
-First cold-disk 4M run took 1.99 s (load 1.64 s, page cache cold); repeated warm
-runs are 0.47–0.50 s. Targets: 4M bar warm ≤ 1.0 s (stretch ≤ 0.5 s; best observed 0.466 s, not
-consistent on every run), RSS ≤ 256 MB, 20k bar parity ≤ 10 ms. Full numbers
-and commands: `docs/BENCHMARKS.md`.
+After the 2026-12-27 optimization pass (parallel block `.scid` decode +
+chunked parallel OHLC rounding on a 4-thread Rayon pool; state machine remains
+sequential and outputs are bit-exact, same equity SHA-256 hashes; single-thread
+`RAYON_NUM_THREADS=1` 4M run ~430 ms / ~197 MB).
+
+Targets: 4M bar warm ≤ 1.0 s (stretch ≤ 0.5 s; best observed ~0.28 s after the
+optimization pass), RSS ≤ 256 MB, 20k bar parity ≤ 10 ms. Full numbers and
+commands: `docs/BENCHMARKS.md`.
 
 **Real-data parity:** on the 20,000-bar `MESZ24-CME.scid` slice, Leviathan matches the
 frozen Stage 2 oracle: **274/274 trades** and **bit-exact equity** (SHA-256 of the

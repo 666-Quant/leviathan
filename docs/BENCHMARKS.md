@@ -64,3 +64,37 @@ bash benches/run_benchmarks.sh /path/to/MESZ24-CME.scid
 
 Outputs one JSON line per size and writes `benches/results/<timestamp>.jsonl`.
 Run each size in a fresh process (the script does this) so peak RSS is isolated.
+
+## Optimization pass (2026-12-27): deterministic, bit-exact
+
+Implemented implementation-level optimizations (same f64 operations, event
+order, rounding and outputs; all golden/real parity hashes unchanged):
+
+- Parallel block `.scid` decode (Rayon, 64K-record blocks, small per-worker
+  read buffers; no full mmap body residency) and a memory-light OHLC bench
+  loader (volume columns skipped).
+- Chunked parallel OHLC rounding in the engine (same `round_bar_value` function
+  per bar, 131K-bar chunks); per-symbol `10^precision` scale hoisted out of the
+  per-bar loop; unchecked bitset reads after length validation; preallocated
+  trades buffer.
+- Parallel auto-PBO grid evaluation and walk-forward train-fold grid scoring
+  when `--threads > 1` (deterministic ordered collection/tie-breaking).
+- Benchmark output reports `parallel_threads` (Rayon decode/pre-round pool;
+  the state-machine simulation itself remains sequential).
+
+Measured on the same machine (i7-5500U, 4 logical CPUs, warm page cache,
+real `MESZ24-CME.scid`), default 4 Rayon threads:
+
+| Bars | Before total | After total | After load | After signals | After simulate | After peak RSS |
+|---:|---:|---:|---:|---:|---:|---:|
+| 20,000 | 5.0–5.7 ms | **3.4–3.6 ms** | 1.5 ms | 0.2 ms | 1.6–1.8 ms | 6.1 MB |
+| 1,000,000 | 146–163 ms | **73–85 ms** | 22–27 ms | 5.8 ms | 45–52 ms | 64.9 MB |
+| 4,000,000 | 466–631 ms | **278–321 ms** | 84–100 ms | 22–30 ms | 169–190 ms | 203.9–204.1 MB |
+
+Bit-exact outputs are unchanged: 20k equity hash
+`4b5deba7e41a1768ac405b49b517b30d5beba5a5ec459408fc43791d81e8a7d4`,
+1M `92db0f5b8a8865599f1c1a33667346a653c3da704872ec5dc9ccd0a050025325`,
+4M `996a8dea12aa14291daac84072e6def0f2dde122b0fdd520c4e7099ee23e7420`
+(all 274 / 1,786 / 4,654 trades identical). With `RAYON_NUM_THREADS=1` the
+4M warm run is ~430 ms (single-thread improvement from scale hoist/pre-round;
+peak RSS ~196.5 MB). Tick bench 20k records: 7.0 ms (208 trades).

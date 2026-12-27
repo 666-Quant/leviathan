@@ -8,7 +8,7 @@ use leviathan_core::{
     run_bar_engine, run_tick_engine, BitSet, EngineConfig, ExecutionMode, Instrument, SignalBits,
     Sizing, SymbolInput, Tick,
 };
-use leviathan_data::scid::{stream_scid, ScidFile, ScidRecord};
+use leviathan_data::scid::ScidFile;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -77,47 +77,12 @@ fn bench_inner(args: &BenchArgs) -> Result<i32, String> {
     }
     let t_total = Instant::now();
     let t_load = Instant::now();
-    let mut ts: Vec<i64> = Vec::new();
-    let mut open: Vec<f64> = Vec::new();
-    let mut high: Vec<f64> = Vec::new();
-    let mut low: Vec<f64> = Vec::new();
-    let mut close: Vec<f64> = Vec::new();
-    let mut prev_close: Option<f64> = None;
-    let mut last_ts = i64::MIN;
-    let mut first_idx = args.start;
-    let take = args.bars;
-    stream_scid(&args.scid, args.start, take, |idx, rec: ScidRecord| {
-        let c = rec.close;
-        if !c.is_finite() || c <= 0.0 {
-            return Err(format!("invalid close {c} at record {idx}"));
-        }
-        if idx > first_idx && rec.ts_ns <= last_ts {
-            return Err(format!("non-increasing timestamp at record {idx}"));
-        }
-        first_idx = first_idx.min(idx);
-        last_ts = rec.ts_ns;
-        let mut o = rec.open;
-        if !o.is_finite() || o <= 0.0 {
-            o = prev_close.unwrap_or(c);
-        }
-        let mut h = rec.high;
-        let mut l = rec.low;
-        if !h.is_finite() || h <= 0.0 {
-            h = o.max(c);
-        }
-        if !l.is_finite() || l <= 0.0 {
-            l = o.min(c);
-        }
-        h = h.max(o).max(c);
-        l = l.min(o).min(c);
-        prev_close = Some(c);
-        ts.push(rec.ts_ns);
-        open.push(o);
-        high.push(h);
-        low.push(l);
-        close.push(c);
-        Ok(())
-    })?;
+    let loaded = leviathan_data::scid::load_scid_ohlc(&args.scid, args.start, args.bars)?;
+    let ts = loaded.ts;
+    let open = loaded.open;
+    let high = loaded.high;
+    let low = loaded.low;
+    let close = loaded.close;
     let n = ts.len();
     if n == 0 {
         return Err("no records loaded".into());
@@ -314,6 +279,7 @@ fn bench_inner(args: &BenchArgs) -> Result<i32, String> {
         },
         "peak_rss_mb": (rss_mb * 10.0).round() / 10.0,
         "threads": args.threads,
+        "parallel_threads": rayon::current_num_threads(),
         "spec": args.spec.as_ref().map(|p| p.display().to_string()),
     });
     if let Some(path) = &args.out {

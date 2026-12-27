@@ -60,6 +60,12 @@
 - Single-symbol engine reproduces the oracle's exact ordering: component phases,
   per-symbol loop structure, equity snapshot timing, bracket trigger order,
   synthetic close at end-of-data.
+- Performance pass: `.scid` loads decode fixed 64K-record blocks in parallel
+  via Rayon (small per-worker buffers, deterministic block order); the engine
+  pre-rounds OHLC chunks (131K bars) in parallel with the exact same
+  `round_bar_value` function, while the state machine itself remains sequential
+  and bit-exact. Auto-PBO/walk-forward grid scoring parallelizes independent
+  configs with `--threads > 1` and preserves result order/tie-breaking.
 
 ## Tick engine design
 
@@ -74,10 +80,15 @@ stops/targets are processed per tick with deterministic ordering.
 
 ## Threading model
 
-- One simulation is deterministic and single-threaded.
-- Independent walk-forward folds are parallelized with a scoped Rayon pool when
-  `--threads N` with `N > 1`; results are collected in fold order.
-- No shared mutable state between folds; each fold constructs its own engine.
+- One simulation state machine is deterministic and sequential; parallel
+  pre-rounding/loading produces identical inputs (bit-exact output hashes).
+- `.scid` block decode and per-chunk OHLC rounding use the Rayon pool
+  (`RAYON_NUM_THREADS` controls it; default all logical CPUs).
+- Independent walk-forward folds / param-grid configs are parallelized when
+  `--threads N` with `N > 1`; results are collected in deterministic order with
+  identical tie-breaking. Auto-PBO full-sample grid returns are also parallel
+  with `--threads > 1`.
+- No shared mutable state between folds/configs; each constructs its own engine.
 
 ## Memory budget
 

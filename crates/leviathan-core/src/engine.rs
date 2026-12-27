@@ -10,6 +10,7 @@
     clippy::unnecessary_unwrap
 )]
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::bitset::{BitSet, SignalBits};
@@ -295,6 +296,7 @@ struct SymbolState<'a> {
     tick_value: f64,
     multiplier: f64,
     precision: i32,
+    scale: f64,
     fee_base: f64,
     fee_unit: f64,
     o: &'a [f64],
@@ -321,6 +323,32 @@ struct SymbolState<'a> {
     cur_h: f64,
     cur_l: f64,
     cur_c: f64,
+}
+
+impl<'a> SymbolState<'a> {
+    /// Round one contiguous bar chunk in parallel with the exact same
+    /// `round_bar_value` function/order used inside the serial loop.
+    fn rounded_chunk(&self, start: usize, end: usize) -> Vec<[f64; 4]> {
+        let prec = self.precision;
+        let scale = self.scale;
+        let o = &self.o[start..end];
+        let h = &self.h[start..end];
+        let l = &self.l[start..end];
+        let c = &self.c[start..end];
+        o.par_iter()
+            .zip(h.par_iter())
+            .zip(l.par_iter())
+            .zip(c.par_iter())
+            .map(|(((&ov, &hv), &lv), &cv)| {
+                [
+                    round_bar_value(ov, prec, scale),
+                    round_bar_value(hv, prec, scale),
+                    round_bar_value(lv, prec, scale),
+                    round_bar_value(cv, prec, scale),
+                ]
+            })
+            .collect()
+    }
 }
 
 struct Sim<'a> {
@@ -906,23 +934,19 @@ impl<'a> Sim<'a> {
         }
     }
 
-    fn step(&mut self, i: usize) {
+    fn step(&mut self, i: usize, rounded: &[Vec<[f64; 4]>], local: usize) {
         let ts = self.ts[i];
         let single = self.n_symbols == 1;
         for si in 0..self.n_symbols {
-            let (o_raw, h_raw, l_raw, c_raw, prec) = {
-                let st = &self.symbols[si];
-                (st.o[i], st.h[i], st.l[i], st.c[i], st.precision)
-            };
-            let scale = 10f64.powi(prec);
-            let c = {
+            let bar = rounded[si][local];
+            let (o_v, h_v, l_v, c) = (bar[0], bar[1], bar[2], bar[3]);
+            {
                 let st = &mut self.symbols[si];
-                st.cur_o = round_bar_value(o_raw, prec, scale);
-                st.cur_h = round_bar_value(h_raw, prec, scale);
-                st.cur_l = round_bar_value(l_raw, prec, scale);
-                st.cur_c = round_bar_value(c_raw, prec, scale);
-                st.cur_c
-            };
+                st.cur_o = o_v;
+                st.cur_h = h_v;
+                st.cur_l = l_v;
+                st.cur_c = c;
+            }
             let delivered = self.symbols[si].bracket.is_some_and(|b| b.delivered);
             if delivered {
                 self.process_ticks(si, i);
@@ -937,10 +961,11 @@ impl<'a> Sim<'a> {
                 st.last_ts = ts;
             }
             let pos = self.symbols[si].pos;
-            let le = self.symbols[si].signals.long_entry.get(i);
-            let lx = self.symbols[si].signals.long_exit.get(i);
-            let se = self.symbols[si].signals.short_entry.get(i);
-            let sx = self.symbols[si].signals.short_exit.get(i);
+            let sig = &self.symbols[si].signals;
+            let le = sig.long_entry.get_fast(i);
+            let lx = sig.long_exit.get_fast(i);
+            let se = sig.short_entry.get_fast(i);
+            let sx = sig.short_exit.get_fast(i);
             if pos.is_none() {
                 self.symbols[si].pending_exit = false;
                 if !self.symbols[si].pending_entry {
@@ -1111,8 +1136,19 @@ impl<'a> Sim<'a> {
     }
 
     fn run(&mut self) {
-        for i in 0..self.n {
-            self.step(i);
+        const CHUNK: usize = 131_072;
+        let mut i0 = 0usize;
+        while i0 < self.n {
+            let i1 = (i0 + CHUNK).min(self.n);
+            let rounded: Vec<Vec<[f64; 4]>> = self
+                .symbols
+                .par_iter()
+                .map(|st| st.rounded_chunk(i0, i1))
+                .collect();
+            for i in i0..i1 {
+                self.step(i, &rounded, i - i0);
+            }
+            i0 = i1;
         }
         self.finalize();
     }
@@ -1171,6 +1207,7 @@ pub fn run_bar_engine(
             tick_value: inst.tick_value,
             multiplier: inst.multiplier,
             precision,
+            scale,
             fee_base: inst.fee_per_side,
             fee_unit,
             instrument: inst,
@@ -1219,7 +1256,7 @@ pub fn run_bar_engine(
         sizing: config.sizing,
         oidc: 0,
         seq: 0,
-        trades: Vec::new(),
+        trades: Vec::with_capacity(256),
         eq: vec![0.0; n],
         positions: if config.collect_series {
             vec![0; n]

@@ -548,6 +548,7 @@ dependencies = [
 name = "leviathan-core"
 version = "0.3.0"
 dependencies = [
+ "rayon",
  "serde",
  "serde_json",
 ]
@@ -561,6 +562,7 @@ dependencies = [
  "chrono",
  "memmap2",
  "parquet",
+ "rayon",
  "serde",
  "sha2",
 ]

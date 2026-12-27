@@ -149,6 +149,11 @@
 
 - Benchmark numbers are machine-specific (Intel i7-5500U, 7.6 GB RAM) and use
   the deterministic bench signal pattern; cold-disk first run is slower.
-- 4M bar warm runs vary ~0.47–0.63 s on the reference machine (≤1 s target met,
-  0.5 s stretch not guaranteed). Tick benchmark mode exists (`bench --mode tick`)
-  but no large-scale tick throughput claim is made here.
+- After the deterministic optimization pass (parallel `.scid` block decode,
+  chunked parallel OHLC rounding, hoisted scale, parallel `--threads` grid
+  scoring) 4M bar warm runs are ~278–321 ms on the reference machine (4-thread
+  Rayon; bit-exact hashes unchanged, ~204 MB peak RSS; single-thread
+  `RAYON_NUM_THREADS=1` ~430 ms / ~197 MB). Tick benchmark mode exists
+  (`bench --mode tick`) but no large-scale tick throughput claim is made here.
+- The sequential state machine still processes one bar symbol-loop at a time;
+  load/pre-rounding/extras parallelism does not change event ordering.

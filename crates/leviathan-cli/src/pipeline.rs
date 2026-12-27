@@ -1088,8 +1088,7 @@ fn compute_grid_pbo(
         false,
     )?;
     let n = data.ts.len();
-    let mut returns_by_config: Vec<Vec<f64>> = Vec::with_capacity(grid_configs.len());
-    for (_params, gm) in &grid_configs {
+    let run_cfg = |gm: &Vec<Masks>| -> Result<Vec<f64>, String> {
         let out = run_bar_slice(
             &data.bars,
             gm,
@@ -1102,7 +1101,22 @@ fn compute_grid_pbo(
             args.queue_position,
         )?;
         let bundle = compute_bundle(&out, &data.ts, spec, true);
-        returns_by_config.push(bundle.daily);
+        Ok(bundle.daily)
+    };
+    let returns_raw: Vec<Result<Vec<f64>, String>> = if args.threads > 1 {
+        grid_configs
+            .par_iter()
+            .map(|(_params, gm)| run_cfg(gm))
+            .collect()
+    } else {
+        grid_configs
+            .iter()
+            .map(|(_params, gm)| run_cfg(gm))
+            .collect()
+    };
+    let mut returns_by_config: Vec<Vec<f64>> = Vec::with_capacity(grid_configs.len());
+    for r in returns_raw {
+        returns_by_config.push(r?);
     }
     let n_days = returns_by_config.iter().map(|v| v.len()).min().unwrap_or(0);
     if n_days < 2 {
@@ -1209,10 +1223,7 @@ fn execute_walk_forward(
         let test_snaps = l2_snapshots.map(|s| &s[test_start_bar..test_end_bar]);
         let train_snaps = l2_snapshots.map(|s| &s[train_start_bar..train_end_bar]);
         let (test_masks, train_metrics, selected_params) = if using_grid {
-            let mut best_idx = 0usize;
-            let mut best_val = f64::NEG_INFINITY;
-            let mut best_metrics: Option<Metrics> = None;
-            for (ci, (_params, gm)) in grid_configs.iter().enumerate() {
+            let run_grid = |gm: &Vec<Masks>| -> Result<(f64, Metrics), String> {
                 let out = run_bar_slice(
                     &data.bars,
                     gm,
@@ -1226,11 +1237,28 @@ fn execute_walk_forward(
                 )?;
                 let bundle =
                     compute_bundle(&out, &data.ts[train_start_bar..train_end_bar], spec, true);
-                let val = objective_value(&bundle.metrics);
+                Ok((objective_value(&bundle.metrics), bundle.metrics))
+            };
+            let scored: Vec<Result<(f64, Metrics), String>> = if args.threads > 1 {
+                grid_configs
+                    .par_iter()
+                    .map(|(_params, gm)| run_grid(gm))
+                    .collect()
+            } else {
+                grid_configs
+                    .iter()
+                    .map(|(_params, gm)| run_grid(gm))
+                    .collect()
+            };
+            let mut best_idx = 0usize;
+            let mut best_val = f64::NEG_INFINITY;
+            let mut best_metrics: Option<Metrics> = None;
+            for (ci, r) in scored.into_iter().enumerate() {
+                let (val, metrics) = r?;
                 if best_metrics.is_none() || (val.is_finite() && val > best_val) {
                     best_val = val;
                     best_idx = ci;
-                    best_metrics = Some(bundle.metrics);
+                    best_metrics = Some(metrics);
                 }
             }
             let (params, gm) = &grid_configs[best_idx];

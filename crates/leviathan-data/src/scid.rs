@@ -261,6 +261,186 @@ impl BarColumns {
     }
 }
 
+/// Raw pointer wrapper used only to write disjoint output chunks from Rayon
+/// workers; every thread writes a disjoint `[block_start, block_end)` range.
+#[derive(Clone, Copy)]
+struct SendPtr<T>(*mut T);
+unsafe impl<T> Send for SendPtr<T> {}
+unsafe impl<T> Sync for SendPtr<T> {}
+impl<T> SendPtr<T> {
+    #[inline(always)]
+    unsafe fn write(&self, i: usize, v: T) {
+        *self.0.add(i) = v;
+    }
+}
+
+/// Parallel `.scid` column loader. Decoding/validation/repair is deterministic
+/// per record and writes disjoint blocks; output values are identical to the
+/// former sequential loader. `include_volumes=false` skips the four volume
+/// columns (used by the benchmark OHLC path to save memory/bandwidth).
+fn load_scid_columns(
+    path: &Path,
+    start: usize,
+    limit: Option<usize>,
+    include_volumes: bool,
+) -> Result<BarColumns, String> {
+    use rayon::prelude::*;
+    use std::io::{Seek, SeekFrom};
+    let file = ScidFile::open(path)?;
+    let total = file.len();
+    if start >= total {
+        return Err(format!(
+            "scid {}: start row {start} >= record count {total}",
+            path.display()
+        ));
+    }
+    let take = limit.unwrap_or(total - start).min(total - start);
+    if take == 0 {
+        return Ok(BarColumns::default());
+    }
+    let base = file.header.header_size as usize;
+    // Release the mmap before decoding: block reads use a small buffer per
+    // worker instead, keeping RSS low and avoiding mapped-file page residency.
+    drop(file);
+    let mut ts: Vec<i64> = Vec::with_capacity(take);
+    let mut open: Vec<f64> = Vec::with_capacity(take);
+    let mut high: Vec<f64> = Vec::with_capacity(take);
+    let mut low: Vec<f64> = Vec::with_capacity(take);
+    let mut close: Vec<f64> = Vec::with_capacity(take);
+    let mut volume: Vec<f64> = if include_volumes {
+        Vec::with_capacity(take)
+    } else {
+        Vec::new()
+    };
+    let mut buy_vol: Vec<f64> = if include_volumes {
+        Vec::with_capacity(take)
+    } else {
+        Vec::new()
+    };
+    let mut sell_vol: Vec<f64> = if include_volumes {
+        Vec::with_capacity(take)
+    } else {
+        Vec::new()
+    };
+    let mut num_trades: Vec<f64> = if include_volumes {
+        Vec::with_capacity(take)
+    } else {
+        Vec::new()
+    };
+    let ts_ptr = SendPtr(ts.as_mut_ptr());
+    let open_ptr = SendPtr(open.as_mut_ptr());
+    let high_ptr = SendPtr(high.as_mut_ptr());
+    let low_ptr = SendPtr(low.as_mut_ptr());
+    let close_ptr = SendPtr(close.as_mut_ptr());
+    let volume_ptr = SendPtr(volume.as_mut_ptr());
+    let buy_ptr = SendPtr(buy_vol.as_mut_ptr());
+    let sell_ptr = SendPtr(sell_vol.as_mut_ptr());
+    let num_trades_ptr = SendPtr(num_trades.as_mut_ptr());
+    const BLOCK: usize = 65_536;
+    let nblocks = take.div_ceil(BLOCK);
+    let results: Vec<Result<(), String>> = (0..nblocks)
+        .into_par_iter()
+        .map(|bi| {
+            let rel0 = bi * BLOCK;
+            let count = (take - rel0).min(BLOCK);
+            let prev_flag = usize::from(rel0 > 0);
+            let read_rel = rel0 - prev_flag;
+            let read_count = count + prev_flag;
+            let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            f.seek(SeekFrom::Start(
+                (base + (start + read_rel) * SCID_RECORD_LEN) as u64,
+            ))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut buf = vec![0u8; read_count * SCID_RECORD_LEN];
+            f.read_exact(&mut buf)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let prev = if prev_flag == 1 {
+                Some(ScidRecord::decode(&buf[..SCID_RECORD_LEN]))
+            } else {
+                None
+            };
+            let mut prev_close = prev.map(|r| r.close);
+            let mut last_ts = prev.map(|r| r.ts_ns).unwrap_or(i64::MIN);
+            for j in 0..count {
+                let rel = rel0 + j;
+                let idx = start + rel;
+                let off = (prev_flag + j) * SCID_RECORD_LEN;
+                let rec = ScidRecord::decode(&buf[off..off + SCID_RECORD_LEN]);
+                let close_v = rec.close;
+                if !close_v.is_finite() || close_v <= 0.0 {
+                    return Err(format!(
+                        "scid {}: invalid close {close_v} at record {idx}",
+                        path.display()
+                    ));
+                }
+                if idx > 0 && idx > start && rec.ts_ns <= last_ts {
+                    return Err(format!(
+                        "scid {}: non-increasing timestamp at record {idx}",
+                        path.display()
+                    ));
+                }
+                last_ts = rec.ts_ns;
+                let mut open_v = rec.open;
+                if !open_v.is_finite() || open_v <= 0.0 {
+                    open_v = prev_close.unwrap_or(close_v);
+                }
+                let mut high_v = rec.high;
+                let mut low_v = rec.low;
+                if !high_v.is_finite() || high_v <= 0.0 {
+                    high_v = open_v.max(close_v);
+                }
+                if !low_v.is_finite() || low_v <= 0.0 {
+                    low_v = open_v.min(close_v);
+                }
+                high_v = high_v.max(open_v).max(close_v);
+                low_v = low_v.min(open_v).min(close_v);
+                prev_close = Some(close_v);
+                unsafe {
+                    ts_ptr.write(rel, rec.ts_ns);
+                    open_ptr.write(rel, open_v);
+                    high_ptr.write(rel, high_v);
+                    low_ptr.write(rel, low_v);
+                    close_ptr.write(rel, close_v);
+                    if include_volumes {
+                        volume_ptr.write(rel, rec.total_vol as f64);
+                        buy_ptr.write(rel, rec.bid_vol as f64);
+                        sell_ptr.write(rel, rec.ask_vol as f64);
+                        num_trades_ptr.write(rel, rec.num_trades as f64);
+                    }
+                }
+            }
+            Ok(())
+        })
+        .collect();
+    for r in results {
+        r?;
+    }
+    unsafe {
+        ts.set_len(take);
+        open.set_len(take);
+        high.set_len(take);
+        low.set_len(take);
+        close.set_len(take);
+        if include_volumes {
+            volume.set_len(take);
+            buy_vol.set_len(take);
+            sell_vol.set_len(take);
+            num_trades.set_len(take);
+        }
+    }
+    Ok(BarColumns {
+        ts,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        buy_vol,
+        sell_vol,
+        num_trades,
+    })
+}
+
 /// Load `.scid` records into validated columns for `[start, start + limit)`.
 ///
 /// Price repair follows the Stage 2 data contract: invalid/non-positive open
@@ -272,70 +452,17 @@ pub fn load_scid_bars(
     start: usize,
     limit: Option<usize>,
 ) -> Result<BarColumns, String> {
-    let file = ScidFile::open(path)?;
-    let total = file.len();
-    if start >= total {
-        return Err(format!(
-            "scid {}: start row {start} >= record count {total}",
-            path.display()
-        ));
-    }
-    let take = limit.unwrap_or(total - start).min(total - start);
-    let mut out = BarColumns {
-        ts: Vec::with_capacity(take),
-        open: Vec::with_capacity(take),
-        high: Vec::with_capacity(take),
-        low: Vec::with_capacity(take),
-        close: Vec::with_capacity(take),
-        volume: Vec::with_capacity(take),
-        buy_vol: Vec::with_capacity(take),
-        sell_vol: Vec::with_capacity(take),
-        num_trades: Vec::with_capacity(take),
-    };
-    let mut prev_close: Option<f64> = None;
-    let mut last_ts = i64::MIN;
-    for idx in start..start + take {
-        let rec = file.record(idx);
-        let close = rec.close;
-        if !close.is_finite() || close <= 0.0 {
-            return Err(format!(
-                "scid {}: invalid close {close} at record {idx}",
-                path.display()
-            ));
-        }
-        if idx > 0 && idx > start && rec.ts_ns <= last_ts {
-            return Err(format!(
-                "scid {}: non-increasing timestamp at record {idx}",
-                path.display()
-            ));
-        }
-        last_ts = rec.ts_ns;
-        let mut open = rec.open;
-        if !open.is_finite() || open <= 0.0 {
-            open = prev_close.unwrap_or(close);
-        }
-        let mut high = rec.high;
-        let mut low = rec.low;
-        if !high.is_finite() || high <= 0.0 {
-            high = open.max(close);
-        }
-        if !low.is_finite() || low <= 0.0 {
-            low = open.min(close);
-        }
-        high = high.max(open).max(close);
-        low = low.min(open).min(close);
-        prev_close = Some(close);
-        out.ts.push(rec.ts_ns);
-        out.open.push(open);
-        out.high.push(high);
-        out.low.push(low);
-        out.close.push(close);
-        out.volume.push(rec.total_vol as f64);
-        out.buy_vol.push(rec.bid_vol as f64);
-        out.sell_vol.push(rec.ask_vol as f64);
-        out.num_trades.push(rec.num_trades as f64);
-    }
-    Ok(out)
+    load_scid_columns(path, start, limit, true)
+}
+
+/// Memory-light OHLC loader for the benchmark hot path (volume columns are
+/// left empty; same decode/validate/repair semantics as `load_scid_bars`).
+pub fn load_scid_ohlc(
+    path: &Path,
+    start: usize,
+    limit: Option<usize>,
+) -> Result<BarColumns, String> {
+    load_scid_columns(path, start, limit, false)
 }
 
 /// Streaming reader that decodes `.scid` records in fixed-size chunks without

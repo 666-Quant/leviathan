@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Performance (bit-exact outputs unchanged)
+
+- Parallel block `.scid` decode with small per-worker buffers + memory-light OHLC bench loader; parallel chunked OHLC rounding inside the engine; hoisted per-symbol price scale; unchecked bitset reads after validation; preallocated trades buffer.
+- Auto-PBO grid evaluation and walk-forward train-fold grid scoring parallelized with `--threads > 1` (deterministic order/tie-breaking).
+- 4M bar warm benchmark: ~278–321 ms vs 466–631 ms baseline (same equity SHA-256, 4,654 trades); peak RSS ~204 MB. See `docs/BENCHMARKS.md`.
+
 ## [0.3.0] — 2026-12-27
 
 ### Added / fixed
