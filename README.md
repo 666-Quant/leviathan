@@ -16,13 +16,6 @@ PBO/CSCV.
 - **License:** MIT (copyright 2026 666-Quant; see `LICENSE` and `THIRD_PARTY_NOTICES.md`)
 - **Version:** `0.1.0`
 
-> **Attribution note:** Leviathan contains no source code copied from RaptorBT,
-> NautilusTrader, hftbacktest or any other backtester. Those projects were used
-> only as behavioral/feature references; all implementation here is original and
-> MIT-licensed. NautilusTrader v2 / `stage2_exact.py` / legacy `stage2-rs` from the
-> private `orderflow-backtest` desk were used only as *parity oracles* while
-> producing golden fixtures.
-
 ## Features
 
 | Area | v0.1.0 status |
