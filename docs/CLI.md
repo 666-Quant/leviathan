@@ -18,7 +18,9 @@ Flags:
 | `--data <path>` | `.scid` or `.parquet`; repeat once per symbol for multi-symbol specs (required) |
 | `--out <dir>` | write `result.json`, `equity.parquet`, `trades.parquet`, `log.txt` |
 | `--depth <path>` | real `.depth` file required for `execution.mode=l2` |
-| `--options <path>` | options positions JSON required for `execution.mode=options`; optional `quotes` + `pricing` enable real quote replay / IV / Greeks |
+| `--options <path>` | options positions/config JSON for `execution.mode=options` (positions optional when chain/trades supply them); `quotes` + `pricing` enable real quote replay / IV / Greeks; optional `exercise` enables early-exercise policy |
+| `--options-chain <path>` | real option chain CSV/JSON/JSONL (contract metadata + bid/ask quotes, optional `qty`/`avg_price` positions) |
+| `--options-trades <path>` | real option trades CSV/JSON/JSONL to net positions against chain/options contract metadata |
 | `--pbo-matrix <path>` | JSON 2D returns matrix or `{"returns": [[...], ...]}` for PBO/CSCV |
 | `--price-multiplier <f64>` | L2 raw price multiplier (default 1.0) |
 | `--queue-position` | L2 snapshot-level liquidity gate on bracket target exits |
@@ -74,6 +76,8 @@ leviathan schema --kind spec
 leviathan schema --kind output
 leviathan schema --kind trade
 leviathan schema --kind option
+leviathan schema --kind option-chain
+leviathan schema --kind option-trades
 ```
 
 ## Exit codes

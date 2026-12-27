@@ -31,6 +31,12 @@
   options JSON) with IV/Greeks/mid-PnL output. Validated on real Binance
   BTC options bid/ask quotes + underlying bars (4 contracts, 10 quotes each;
   IV within exchange bid/ask IV, delta error <= 0.0003 vs Binance mark).
+- Built-in **option chain** (`--options-chain`, CSV/JSON/JSONL) and **option
+  trades** (`--options-trades`, CSV/JSON/JSONL netting) file adapters.
+- Local **exercise/assignment engine**: ITM auto-exercise/OTM expiry, cash and
+  physical settlement for long/short calls/puts, American early-exercise
+  decision (`intrinsic >= American continuation`), per-position action/cash-flow
+  /underlying-delivery output; locked by core and CLI tests.
 - Fuzz targets in `fuzz/` for `.scid`, `.depth` and rule parsing, with a
   nightly fuzz-smoke CI job (`scid_parse`, `depth_parse`, `rule_parse`).
 - Automatic PBO matrix from `validation.walk_forward.param_grid` when
@@ -83,17 +89,20 @@
 
 ### Options
 
-- Quote replay consumes externally supplied real option quotes (`quotes` JSON);
-  there is no built-in option chain/trade file adapter, futures-style settlement
-  workflow, or exchange exercise/assignment engine.
-- `futures_style` selects Black-76 pricing; settlement remains cash intrinsic
-  based on the underlying close. American prices use a CRR tree; Greeks for
-  American positions are European Black-Scholes Greeks at the implied vol (not
-  tree finite-difference Greeks).
+- Exercise/assignment is a deterministic local engine driven by the supplied
+  settlement underlying close and optional early-exercise policy; there is no
+  exchange assignment-report reconciliation, margin netting or futures-style
+  daily mark-to-market settlement workflow beyond cash/physical delivery
+  accounting.
+- `futures_style` selects Black-76 pricing; cash settlement uses intrinsic on
+  the underlying close and physical settlement tracks underlying delivery qty +
+  strike cash flow. American prices use a CRR tree; Greeks for American
+  positions are European Black-Scholes Greeks at the implied vol (not tree
+  finite-difference Greeks).
 - Real-data option validation was done on Binance BTC options quotes + SPOT
   underlying bars (European cash-settled crypto options); CME futures options
-  and American exercise/assignment remain desk-data pending. Greeks are not
-  fabricated in the CLI when inputs are missing. Theta is annualized
+  and exchange-specific assignment reports remain desk-data pending. Greeks
+  are not fabricated in the CLI when inputs are missing. Theta is annualized
   Black-Scholes theta (Binance mark reports per-day theta).
 
 ### Data / accounting
@@ -119,14 +128,14 @@
 - `orderflow-backtest` now uses `leviathan-bridge` as its Stage 2 backend
   (`stage2_backend = "leviathan"`; CLI tick path remains `rust-ticks`). The old
   `crates/nautilus-bridge` and `crates/nautilus-patches` were removed from the
-  desk repo. A full one-week dual-run across all desk strategy cards is still
-  an operational acceptance step owned by the desk; only the real MNQ 5s
-  strategy dual-run (304,024 bars, 4,073/4,073 trades vs the clean oracle) is
-  recorded so far in `docs/DUAL_RUN_REPORT.md`.
+  desk repo. The extended real dual-run matrix over all desk strategy cards
+  (MNQH27-CME 5s, 304,024 bars, signal parity vs clean canonical oracle) is
+  recorded in `docs/DUAL_RUN_REPORT.md`; a one-week live desk acceptance run
+  remains an operational step owned by the desk.
 - Raw `.scid`/`.depth` files are not committed to this public repo;
   `tests/real_data/` contains only oracle summaries/specs. Tests activate with
   `LEVIATHAN_REAL_SCID`.
-- Release `v0.2.0` packages the `leviathan` binary plus the
+- Release `v0.3.0` packages the `leviathan` binary plus the
   `libleviathan_bridge` and `libleviathan_stage2` shared libraries; crates.io
   publication is still pending (manual token/owner step).
 - Fuzz targets run as a bounded nightly-fuzzer smoke job in CI (200 runs per

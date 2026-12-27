@@ -18,11 +18,11 @@ PBO/CSCV.
 - **Binary:** `leviathan`
 - **Crates:** `leviathan-core`, `leviathan-data`, `leviathan-strategy`, `leviathan-metrics`, `leviathan-cli`, `leviathan-ffi`, `leviathan-bridge`
 - **License:** MIT (copyright 2026 666-Quant; see `LICENSE` and `THIRD_PARTY_NOTICES.md`)
-- **Version:** `0.2.0`
+- **Version:** `0.3.0`
 
 ## Features
 
-| Area | v0.2.0 status |
+| Area | v0.3.0 status |
 |---|---|
 | Language / packaging | 100% Rust workspace; single `leviathan` binary; optional C ABI cdylib (`leviathan_stage2`) |
 | Python | None (no Python files, PyO3, NumPy, pandas or Jupyter in this repo) |
@@ -156,8 +156,8 @@ optional real-data MESZ24 bar + tick parity tests (`LEVIATHAN_REAL_SCID`).
   synthetic depth is ever generated).
 - Options support real quote replay + IV/Greeks + American/Black-76 pricing;
   validated on real Binance BTC options quotes + underlying bars
-  (`docs/REAL_DATA_VALIDATION.md`); no built-in option chain/trade adapter or
-  exchange exercise/assignment engine.
+  (`docs/REAL_DATA_VALIDATION.md`); CSV/JSON/JSONL option chain & trade
+  adapters and a local cash/physical exercise-assignment engine are included.
 - No live/paper trading, broker gateway, margin/borrow/financing, corporate
   actions, holiday calendar beyond US DST/17:00 roll. Full list:
   `docs/LIMITATIONS.md`.

@@ -1805,53 +1805,105 @@ fn run_options_mode(
     spec: &StrategySpec,
     log: &LogCtx,
 ) -> Result<i32, (i32, String)> {
-    let options_path = args.options.as_ref().ok_or_else(|| {
-        (
+    if args.options.is_none() && args.options_chain.is_none() && args.options_trades.is_none() {
+        return Err((
             3,
-            "execution.mode=options requires --options <real option positions/quote JSON>"
+            "execution.mode=options requires --options, --options-chain or --options-trades"
                 .to_string(),
-        )
-    })?;
-    let text = fs::read_to_string(options_path)
-        .map_err(|e| (3, format!("{}: {e}", options_path.display())))?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|e| (3, format!("options JSON: {e}")))?;
-    let positions_val = value
-        .get("positions")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            (
-                3,
-                "options JSON must contain a 'positions' array".to_string(),
-            )
-        })?;
-    let mut positions = Vec::new();
-    for (i, p) in positions_val.iter().enumerate() {
-        let contract_val = p
-            .get("contract")
-            .ok_or_else(|| (3, format!("options position {i} missing contract")))?;
-        let contract: leviathan_core::options::OptionContract =
-            serde_json::from_value(contract_val.clone())
-                .map_err(|e| (3, format!("options position {i} contract: {e}")))?;
-        let qty = p
-            .get("qty")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| (3, format!("options position {i} missing qty")))?;
-        let avg_price = p
-            .get("avg_price")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| (3, format!("options position {i} missing avg_price")))?;
-        positions.push(
-            leviathan_core::options::OptionPosition::new(contract, qty, avg_price)
-                .map_err(|e| (3, e))?,
-        );
+        ));
     }
-    let quotes: Vec<leviathan_core::options::OptionQuote> = match value.get("quotes") {
+    let value: Value = match &args.options {
+        Some(path) => {
+            let text =
+                fs::read_to_string(path).map_err(|e| (3, format!("{}: {e}", path.display())))?;
+            serde_json::from_str(&text).map_err(|e| (3, format!("options JSON: {e}")))?
+        }
+        None => json!({}),
+    };
+    let mut positions: Vec<leviathan_core::options::OptionPosition> = Vec::new();
+    let mut contracts: BTreeMap<String, leviathan_core::options::OptionContract> = BTreeMap::new();
+    let mut seen_positions: BTreeSet<String> = BTreeSet::new();
+    if let Some(pv) = value.get("positions") {
+        let positions_val = pv
+            .as_array()
+            .ok_or_else(|| (3, "options JSON 'positions' must be an array".to_string()))?;
+        for (i, p) in positions_val.iter().enumerate() {
+            let contract_val = p
+                .get("contract")
+                .ok_or_else(|| (3, format!("options position {i} missing contract")))?;
+            let contract: leviathan_core::options::OptionContract =
+                serde_json::from_value(contract_val.clone())
+                    .map_err(|e| (3, format!("options position {i} contract: {e}")))?;
+            let qty = p
+                .get("qty")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| (3, format!("options position {i} missing qty")))?;
+            let avg_price = p
+                .get("avg_price")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| (3, format!("options position {i} missing avg_price")))?;
+            crate::options_io::register_contract(&mut contracts, &contract).map_err(|e| (3, e))?;
+            if !seen_positions.insert(contract.symbol.clone()) {
+                return Err((
+                    3,
+                    format!("options: duplicate position for {}", contract.symbol),
+                ));
+            }
+            positions.push(
+                leviathan_core::options::OptionPosition::new(contract, qty, avg_price)
+                    .map_err(|e| (3, e))?,
+            );
+        }
+    }
+    let mut quotes: Vec<leviathan_core::options::OptionQuote> = match value.get("quotes") {
         Some(q) => {
             serde_json::from_value(q.clone()).map_err(|e| (3, format!("options quotes: {e}")))?
         }
         None => Vec::new(),
     };
+    let chain_rows = match &args.options_chain {
+        Some(path) => crate::options_io::load_option_chain(path).map_err(|e| (3, e))?,
+        None => Vec::new(),
+    };
+    let chain_row_count = chain_rows.len();
+    for row in &chain_rows {
+        let contract = row.contract();
+        crate::options_io::register_contract(&mut contracts, &contract).map_err(|e| (3, e))?;
+        quotes.push(row.quote());
+        if let Some(pos) = row.position_if_present().map_err(|e| (3, e))? {
+            if !seen_positions.insert(pos.contract.symbol.clone()) {
+                return Err((
+                    3,
+                    format!("options: duplicate position for {}", pos.contract.symbol),
+                ));
+            }
+            positions.push(pos);
+        }
+    }
+    let mut trade_rows_count = 0usize;
+    if let Some(path) = &args.options_trades {
+        let trades = crate::options_io::load_option_trades(path).map_err(|e| (3, e))?;
+        trade_rows_count = trades.len();
+        let trade_positions =
+            leviathan_core::options::positions_from_option_trades(&trades, &contracts)
+                .map_err(|e| (3, e))?;
+        for pos in trade_positions {
+            if !seen_positions.insert(pos.contract.symbol.clone()) {
+                return Err((
+                    3,
+                    format!("options: duplicate position for {}", pos.contract.symbol),
+                ));
+            }
+            positions.push(pos);
+        }
+    }
+    if positions.is_empty() {
+        return Err((
+            3,
+            "options: no positions provided (use --options positions, chain qty/avg_price, or --options-trades)"
+                .to_string(),
+        ));
+    }
     let pricing = value.get("pricing").cloned().unwrap_or(Value::Null);
     let rate = pricing.get("rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let dividend_yield = pricing
@@ -1862,9 +1914,24 @@ fn run_options_mode(
         .get("use_american")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let exercise_cfg = value.get("exercise").cloned().unwrap_or(Value::Null);
+    let early_exercise = exercise_cfg
+        .get("early_exercise")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let exercise_vol = exercise_cfg.get("vol").and_then(|v| v.as_f64());
+    let exercise_steps = exercise_cfg
+        .get("steps")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(200)
+        .max(1) as usize;
     let data = load_data(args, spec).map_err(|e| (3, e))?;
     let bar_ts = data.ts.clone();
     let bar_close = data.bars[0].close.clone();
+    let settlement_ts = bar_ts
+        .last()
+        .copied()
+        .ok_or_else(|| (3, "empty underlying data".to_string()))?;
     let underlying_close_at = |ts_ns: i64| -> Option<f64> {
         let idx = bar_ts.partition_point(|&t| t <= ts_ns);
         if idx == 0 {
@@ -1891,8 +1958,8 @@ fn run_options_mode(
             "avg_price": pos.avg_price,
             "settlement_price": settlement_price,
             "intrinsic": pos.contract.intrinsic(settlement_price),
-            "pnl_usd": py_round(pos.expiry_pnl(settlement_price), 6),
         });
+        let mut quote_iv = None;
         if !quotes.is_empty() {
             quotes_mode = true;
             let rep = pos
@@ -1904,6 +1971,7 @@ fn run_options_mode(
                     use_american,
                 )
                 .map_err(|e| (3, e))?;
+            quote_iv = rep.implied_vol;
             total_mid_pnl += rep.mid_pnl_usd;
             row["quote_replay"] = json!({
                 "quotes": rep.quotes,
@@ -1918,7 +1986,29 @@ fn run_options_mode(
                 "greeks": rep.greeks,
             });
         }
-        total_pnl += pos.expiry_pnl(settlement_price);
+        let t_years = if pos.contract.expiry_ns > settlement_ts {
+            (pos.contract.expiry_ns - settlement_ts) as f64 / (365.25 * 24.0 * 3600.0 * 1e9)
+        } else {
+            0.0
+        };
+        let vol = exercise_vol.or(quote_iv);
+        let outcome = pos
+            .settle_exercise(
+                settlement_price,
+                early_exercise,
+                t_years,
+                vol,
+                rate,
+                dividend_yield,
+                exercise_steps,
+            )
+            .map_err(|e| (3, e))?;
+        row["pnl_usd"] = json!(py_round(outcome.pnl_usd, 6));
+        row["exercise_action"] = json!(outcome.action);
+        row["cash_settled"] = json!(outcome.cash_settled);
+        row["settlement_cash_flow_usd"] = json!(py_round(outcome.cash_flow_usd, 6));
+        row["underlying_delivery_qty"] = json!(outcome.underlying_delivery_qty);
+        total_pnl += outcome.pnl_usd;
         rows.push(row);
     }
     let result = json!({
@@ -1930,6 +2020,9 @@ fn run_options_mode(
         "execution": "options",
         "quotes_mode": quotes_mode,
         "settlement_underlying_price": settlement_price,
+        "options_chain_rows": chain_row_count,
+        "options_trade_rows": trade_rows_count,
+        "early_exercise": early_exercise,
         "positions": rows,
         "total_pnl_usd": py_round(total_pnl, 6),
         "total_mid_pnl_usd": if quotes_mode { Some(py_round(total_mid_pnl, 6)) } else { None },

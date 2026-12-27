@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] — 2026-12-27
+
+### Added / fixed
+
+- Options: `--options-chain` (CSV/JSON/JSONL) and `--options-trades` (CSV/JSON/JSONL netting) file adapters; deterministic exercise/assignment engine (ITM auto-exercise/OTM expiry, cash + physical settlement, American early-exercise policy, per-position action/cash-flow/delivery output). Core + CLI tests.
+- Extended real dual-run matrix across all desk strategy cards (MNQH27-CME 5s, 304,024 bars) vs clean canonical oracle.
+
 ## [0.2.0] — 2026-12-27
 
 ### Added / fixed

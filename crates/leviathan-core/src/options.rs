@@ -596,6 +596,403 @@ impl OptionPosition {
     }
 }
 
+/// One real option-chain row (contract metadata + real bid/ask quote).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OptionChainRow {
+    pub ts_ns: i64,
+    pub symbol: String,
+    pub underlying: String,
+    pub strike: f64,
+    pub expiry_ns: i64,
+    pub right: OptionRight,
+    pub multiplier: f64,
+    pub exercise_style: ExerciseStyle,
+    pub settlement_type: SettlementType,
+    #[serde(default)]
+    pub futures_style: bool,
+    pub bid: f64,
+    pub ask: f64,
+    #[serde(default)]
+    pub underlying_price: Option<f64>,
+    /// Optional position fields: when present on a row, the adapter can build
+    /// an `OptionPosition` directly from real chain metadata.
+    #[serde(default)]
+    pub qty: Option<f64>,
+    #[serde(default)]
+    pub avg_price: Option<f64>,
+}
+
+impl OptionChainRow {
+    pub fn contract(&self) -> OptionContract {
+        OptionContract {
+            symbol: self.symbol.clone(),
+            underlying: self.underlying.clone(),
+            strike: self.strike,
+            expiry_ns: self.expiry_ns,
+            right: self.right,
+            multiplier: self.multiplier,
+            exercise_style: self.exercise_style,
+            settlement_type: self.settlement_type,
+            futures_style: self.futures_style,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.ts_ns <= 0 {
+            return Err("option chain: ts_ns must be positive".into());
+        }
+        if self.symbol.trim().is_empty() {
+            return Err("option chain: empty symbol".into());
+        }
+        self.contract().validate()?;
+        if !(self.bid.is_finite() && self.ask.is_finite() && self.bid > 0.0 && self.ask >= self.bid)
+        {
+            return Err(format!("option chain: invalid bid/ask for {}", self.symbol));
+        }
+        if let Some(u) = self.underlying_price {
+            if !u.is_finite() || u <= 0.0 {
+                return Err(format!(
+                    "option chain: invalid underlying_price for {}",
+                    self.symbol
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn quote(&self) -> OptionQuote {
+        OptionQuote {
+            ts_ns: self.ts_ns,
+            symbol: self.symbol.clone(),
+            bid: self.bid,
+            ask: self.ask,
+            underlying_price: self.underlying_price,
+        }
+    }
+
+    pub fn position_if_present(&self) -> Result<Option<OptionPosition>, String> {
+        match (self.qty, self.avg_price) {
+            (Some(q), Some(a)) => OptionPosition::new(self.contract(), q, a).map(Some),
+            (None, None) => Ok(None),
+            _ => Err(format!(
+                "option chain: {} must provide both qty and avg_price or neither",
+                self.symbol
+            )),
+        }
+    }
+}
+
+/// One real option trade row used by the trade-file position adapter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OptionTradeRecord {
+    pub ts_ns: i64,
+    pub symbol: String,
+    pub price: f64,
+    pub quantity: f64,
+    /// "buy" / "sell" (case-insensitive).
+    pub side: String,
+}
+
+impl OptionTradeRecord {
+    pub fn signed_qty(&self) -> Result<f64, String> {
+        if self.ts_ns <= 0 {
+            return Err("option trade: ts_ns must be positive".into());
+        }
+        if self.symbol.trim().is_empty() {
+            return Err("option trade: empty symbol".into());
+        }
+        if !self.price.is_finite() || self.price < 0.0 {
+            return Err("option trade: price must be finite and >= 0".into());
+        }
+        if !self.quantity.is_finite() || self.quantity <= 0.0 {
+            return Err("option trade: quantity must be finite and > 0".into());
+        }
+        match self.side.trim().to_ascii_lowercase().as_str() {
+            "buy" | "b" | "long" => Ok(self.quantity),
+            "sell" | "s" | "short" => Ok(-self.quantity),
+            other => Err(format!(
+                "option trade: unknown side {other:?} (expected buy/sell)"
+            )),
+        }
+    }
+}
+
+/// Net real trade records into option positions using the contract metadata
+/// keyed by symbol. Buys add, sells reduce; weighted-average entry price is
+/// preserved on same-direction adds and resets on flips. Zero net positions
+/// are omitted. Trades after contract expiry fail closed.
+pub fn positions_from_option_trades(
+    trades: &[OptionTradeRecord],
+    contracts: &std::collections::BTreeMap<String, OptionContract>,
+) -> Result<Vec<OptionPosition>, String> {
+    let mut state: std::collections::BTreeMap<String, (f64, f64)> =
+        std::collections::BTreeMap::new();
+    for tr in trades {
+        let sq = tr.signed_qty()?;
+        let contract = contracts
+            .get(&tr.symbol)
+            .ok_or_else(|| format!("option trades: no contract metadata for {}", tr.symbol))?;
+        contract.validate()?;
+        if tr.ts_ns > contract.expiry_ns {
+            return Err(format!(
+                "option trades: trade for {} after expiry (ts {} > expiry {})",
+                tr.symbol, tr.ts_ns, contract.expiry_ns
+            ));
+        }
+        let e = state.entry(tr.symbol.clone()).or_insert((0.0, 0.0));
+        let (mut qty, mut avg) = *e;
+        if qty == 0.0 {
+            qty = sq;
+            avg = tr.price;
+        } else if qty.signum() == sq.signum() {
+            let new_qty = qty + sq;
+            avg = (avg * qty.abs() + tr.price * sq.abs()) / new_qty.abs();
+            qty = new_qty;
+        } else {
+            let new_qty = qty + sq;
+            if new_qty == 0.0 {
+                qty = 0.0;
+                avg = 0.0;
+            } else if new_qty.signum() == qty.signum() {
+                qty = new_qty;
+            } else {
+                qty = new_qty;
+                avg = tr.price;
+            }
+        }
+        *e = (qty, avg);
+    }
+    let mut out = Vec::new();
+    for (sym, (qty, avg)) in state {
+        if qty == 0.0 {
+            continue;
+        }
+        let contract = contracts.get(&sym).unwrap().clone();
+        out.push(OptionPosition::new(contract, qty, avg)?);
+    }
+    Ok(out)
+}
+
+/// What happened to an option position at exercise/assignment/expiry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExerciseAction {
+    Expired,
+    Exercised,
+    Assigned,
+    ExercisedEarly,
+    AssignedEarly,
+}
+
+impl ExerciseAction {
+    pub fn is_exercise(&self) -> bool {
+        matches!(
+            self,
+            ExerciseAction::Exercised
+                | ExerciseAction::Assigned
+                | ExerciseAction::ExercisedEarly
+                | ExerciseAction::AssignedEarly
+        )
+    }
+    pub fn is_early(&self) -> bool {
+        matches!(
+            self,
+            ExerciseAction::ExercisedEarly | ExerciseAction::AssignedEarly
+        )
+    }
+}
+
+/// Exercise/assignment outcome for one option position.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExerciseOutcome {
+    pub symbol: String,
+    pub action: ExerciseAction,
+    /// Cash settlement vs physical delivery.
+    pub cash_settled: bool,
+    /// Signed cash flow: positive receives cash, negative pays cash.
+    pub cash_flow_usd: f64,
+    /// Signed underlying quantity delivered (0 for cash settlement).
+    pub underlying_delivery_qty: f64,
+    /// Total PnL vs avg_price at the settlement underlying price.
+    pub pnl_usd: f64,
+}
+
+impl OptionPosition {
+    /// Exercise/assignment decision at a valuation point.
+    ///
+    /// `early` uses the American early-exercise rule (intrinsic >= optimal
+    /// continuation value) and requires an explicitly supplied `vol`; European
+    /// contracts never exercise early. At expiry/submission (`early=false`),
+    /// ITM positions are exercised/assigned and OTM positions expire.
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle_exercise(
+        &self,
+        underlying_price: f64,
+        early: bool,
+        time_to_expiry: f64,
+        vol: Option<f64>,
+        rate: f64,
+        dividend_yield: f64,
+        steps: usize,
+    ) -> Result<ExerciseOutcome, String> {
+        self.contract.validate()?;
+        if !underlying_price.is_finite() || underlying_price <= 0.0 {
+            return Err("exercise: underlying_price must be finite and positive".into());
+        }
+        let intrinsic = self.contract.intrinsic(underlying_price);
+        let mut action = ExerciseAction::Expired;
+        let mut early_fired = false;
+        if intrinsic > 0.0 {
+            if early
+                && self.contract.exercise_style == ExerciseStyle::American
+                && time_to_expiry > 0.0
+            {
+                let v = vol.ok_or_else(|| {
+                    "exercise: early_exercise requires vol or quote-implied vol".to_string()
+                })?;
+                if early_exercise_optimal(
+                    &self.contract,
+                    underlying_price,
+                    time_to_expiry,
+                    v,
+                    rate,
+                    dividend_yield,
+                    steps,
+                )? {
+                    early_fired = true;
+                }
+            }
+            if early {
+                if early_fired {
+                    action = if self.qty > 0.0 {
+                        ExerciseAction::ExercisedEarly
+                    } else {
+                        ExerciseAction::AssignedEarly
+                    };
+                } else if time_to_expiry <= 0.0 {
+                    action = if self.qty > 0.0 {
+                        ExerciseAction::Exercised
+                    } else {
+                        ExerciseAction::Assigned
+                    };
+                } else {
+                    // Not optimal to exercise early; in options-mode settlement
+                    // fall back to documented expiry-style settlement.
+                    action = if self.qty > 0.0 {
+                        ExerciseAction::Exercised
+                    } else {
+                        ExerciseAction::Assigned
+                    };
+                }
+            } else {
+                action = if self.qty > 0.0 {
+                    ExerciseAction::Exercised
+                } else {
+                    ExerciseAction::Assigned
+                };
+            }
+        }
+        let cash_settled = matches!(self.contract.settlement_type, SettlementType::Cash);
+        let premium_cost = self.avg_price * self.contract.multiplier * self.qty;
+        let (cash_flow_usd, underlying_delivery_qty) = if action.is_exercise() {
+            if cash_settled {
+                (
+                    self.contract.intrinsic(underlying_price) * self.contract.multiplier * self.qty,
+                    0.0,
+                )
+            } else {
+                let uq = match self.contract.right {
+                    OptionRight::Call => self.qty * self.contract.multiplier,
+                    OptionRight::Put => -self.qty * self.contract.multiplier,
+                };
+                (-self.contract.strike * uq, uq)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        let pnl_usd = if action.is_exercise() && !cash_settled {
+            cash_flow_usd + underlying_delivery_qty * underlying_price - premium_cost
+        } else {
+            cash_flow_usd - premium_cost
+        };
+        Ok(ExerciseOutcome {
+            symbol: self.contract.symbol.clone(),
+            action,
+            cash_settled,
+            cash_flow_usd,
+            underlying_delivery_qty,
+            pnl_usd,
+        })
+    }
+}
+
+/// American early-exercise check: true when immediate intrinsic value is at
+/// least the optimal continuation price for the supplied vol/rate/dividend.
+#[allow(clippy::too_many_arguments)]
+pub fn early_exercise_optimal(
+    contract: &OptionContract,
+    spot: f64,
+    time_to_expiry: f64,
+    vol: f64,
+    rate: f64,
+    dividend_yield: f64,
+    steps: usize,
+) -> Result<bool, String> {
+    contract.validate()?;
+    if contract.exercise_style != ExerciseStyle::American {
+        return Ok(false);
+    }
+    if !spot.is_finite() || spot <= 0.0 {
+        return Err("early_exercise: spot must be finite and positive".into());
+    }
+    if !time_to_expiry.is_finite() || time_to_expiry < 0.0 {
+        return Err("early_exercise: time_to_expiry must be >= 0".into());
+    }
+    let intrinsic = contract.intrinsic(spot);
+    if intrinsic <= 0.0 {
+        return Ok(false);
+    }
+    if time_to_expiry == 0.0 {
+        return Ok(true);
+    }
+    let continuation = if contract.futures_style {
+        black76(
+            contract.right,
+            spot,
+            contract.strike,
+            time_to_expiry,
+            vol,
+            rate,
+        )?
+        .price
+    } else {
+        american_price(
+            contract.right,
+            spot,
+            contract.strike,
+            time_to_expiry,
+            vol,
+            rate,
+            dividend_yield,
+            steps,
+        )?
+    };
+    let tol = 1e-9 * intrinsic.max(1.0);
+    Ok(intrinsic >= continuation - tol)
+}
+
+/// Auto exercise/assignment for a list of positions at a settlement price
+/// (`early=false`: expiry-style, ITM exercised/assigned, OTM expires).
+pub fn settle_positions(
+    positions: &[OptionPosition],
+    underlying_price: f64,
+) -> Result<Vec<ExerciseOutcome>, String> {
+    positions
+        .iter()
+        .map(|p| p.settle_exercise(underlying_price, false, 0.0, None, 0.0, 0.0, 1))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +1115,131 @@ mod tests {
         assert_eq!(p.settlement_value(3950.0), 2500.0);
         let pos = OptionPosition::new(c, 2.0, 20.0).unwrap();
         assert_eq!(pos.expiry_pnl(4050.0), 2.0 * (2500.0 - 1000.0));
+    }
+
+    #[test]
+    fn exercise_assignment_cash_and_physical() {
+        let mut call = contract(OptionRight::Call, 100.0);
+        call.settlement_type = SettlementType::Cash;
+        let long = OptionPosition::new(call.clone(), 2.0, 5.0).unwrap();
+        let short = OptionPosition::new(call.clone(), -2.0, 5.0).unwrap();
+        let out_l = long
+            .settle_exercise(110.0, false, 0.0, None, 0.0, 0.0, 1)
+            .unwrap();
+        assert_eq!(out_l.action, ExerciseAction::Exercised);
+        assert!(out_l.cash_settled);
+        assert_eq!(out_l.cash_flow_usd, (110.0 - 100.0) * 50.0 * 2.0);
+        assert_eq!(out_l.underlying_delivery_qty, 0.0);
+        assert_eq!(out_l.pnl_usd, (10.0 - 5.0) * 50.0 * 2.0);
+        let out_s = short
+            .settle_exercise(110.0, false, 0.0, None, 0.0, 0.0, 1)
+            .unwrap();
+        assert_eq!(out_s.action, ExerciseAction::Assigned);
+        assert_eq!(out_s.cash_flow_usd, -1000.0);
+        assert_eq!(out_s.pnl_usd, (5.0 - 10.0) * 50.0 * 2.0);
+
+        // Physical settlement: long call receives underlying, pays strike.
+        call.settlement_type = SettlementType::Physical;
+        let long_phys = OptionPosition::new(call.clone(), 2.0, 5.0).unwrap();
+        let out_p = long_phys
+            .settle_exercise(110.0, false, 0.0, None, 0.0, 0.0, 1)
+            .unwrap();
+        assert_eq!(out_p.action, ExerciseAction::Exercised);
+        assert!(!out_p.cash_settled);
+        assert_eq!(out_p.underlying_delivery_qty, 100.0);
+        assert_eq!(out_p.cash_flow_usd, -10000.0);
+        assert_eq!(out_p.pnl_usd, (10.0 - 5.0) * 50.0 * 2.0);
+
+        // Short put assigned: receives underlying, pays strike.
+        let mut put = contract(OptionRight::Put, 100.0);
+        put.settlement_type = SettlementType::Physical;
+        let short_put = OptionPosition::new(put, -1.0, 4.0).unwrap();
+        let out_sp = short_put
+            .settle_exercise(90.0, false, 0.0, None, 0.0, 0.0, 1)
+            .unwrap();
+        assert_eq!(out_sp.action, ExerciseAction::Assigned);
+        assert_eq!(out_sp.underlying_delivery_qty, 50.0);
+        assert_eq!(out_sp.cash_flow_usd, -5000.0);
+        assert_eq!(out_sp.pnl_usd, (4.0 - 10.0) * 50.0);
+
+        // OTM expires worthless; premium paid is the loss.
+        let out_otm = long
+            .settle_exercise(90.0, false, 0.0, None, 0.0, 0.0, 1)
+            .unwrap();
+        assert_eq!(out_otm.action, ExerciseAction::Expired);
+        assert_eq!(out_otm.cash_flow_usd, 0.0);
+        assert_eq!(out_otm.pnl_usd, -5.0 * 50.0 * 2.0);
+    }
+
+    #[test]
+    fn american_early_exercise_decision() {
+        let mut put = contract(OptionRight::Put, 100.0);
+        put.exercise_style = ExerciseStyle::American;
+        // Deep ITM put with positive rate exercises early.
+        assert!(early_exercise_optimal(&put, 50.0, 1.0, 0.2, 0.05, 0.0, 200).unwrap());
+        // ATM put should not exercise early.
+        assert!(!early_exercise_optimal(&put, 100.0, 1.0, 0.2, 0.05, 0.0, 200).unwrap());
+        // European never exercises early.
+        let mut eu = put.clone();
+        eu.exercise_style = ExerciseStyle::European;
+        assert!(!early_exercise_optimal(&eu, 50.0, 1.0, 0.2, 0.05, 0.0, 200).unwrap());
+        let pos = OptionPosition::new(put, 1.0, 40.0).unwrap();
+        let out = pos
+            .settle_exercise(50.0, true, 0.5, Some(0.2), 0.05, 0.0, 200)
+            .unwrap();
+        assert_eq!(out.action, ExerciseAction::ExercisedEarly);
+    }
+
+    #[test]
+    fn chain_row_and_trade_adapter_net_positions() {
+        let row = OptionChainRow {
+            ts_ns: 1_700_000_000_000_000_000,
+            symbol: "BTC-270108-50000-C".into(),
+            underlying: "BTCUSDT".into(),
+            strike: 50000.0,
+            expiry_ns: 1_800_000_000_000_000_000,
+            right: OptionRight::Call,
+            multiplier: 1.0,
+            exercise_style: ExerciseStyle::European,
+            settlement_type: SettlementType::Cash,
+            futures_style: false,
+            bid: 100.0,
+            ask: 110.0,
+            underlying_price: Some(50100.0),
+            qty: Some(1.0),
+            avg_price: Some(95.0),
+        };
+        row.validate().unwrap();
+        assert_eq!(row.quote().ts_ns, row.ts_ns);
+        assert_eq!(row.position_if_present().unwrap().unwrap().qty, 1.0);
+        let mut contracts = std::collections::BTreeMap::new();
+        contracts.insert(row.symbol.clone(), row.contract());
+        let trades = vec![
+            OptionTradeRecord {
+                ts_ns: 10,
+                symbol: row.symbol.clone(),
+                price: 10.0,
+                quantity: 2.0,
+                side: "buy".into(),
+            },
+            OptionTradeRecord {
+                ts_ns: 20,
+                symbol: row.symbol.clone(),
+                price: 16.0,
+                quantity: 1.0,
+                side: "buy".into(),
+            },
+            OptionTradeRecord {
+                ts_ns: 30,
+                symbol: row.symbol.clone(),
+                price: 20.0,
+                quantity: 1.0,
+                side: "sell".into(),
+            },
+        ];
+        let pos = positions_from_option_trades(&trades, &contracts).unwrap();
+        assert_eq!(pos.len(), 1);
+        assert_eq!(pos[0].qty, 2.0);
+        assert!((pos[0].avg_price - 12.0).abs() < 1e-12);
     }
 }

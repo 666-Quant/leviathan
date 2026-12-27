@@ -166,6 +166,53 @@ a position fail closed. `futures_style: true` selects Black-76 pricing.
 Used by `leviathan run` with `execution.mode = "options"` and `--options <file>`;
 settlement underlying price is the last real close of `--data`.
 
+### Option chain file (`--options-chain`)
+
+CSV or JSON/JSONL rows with real contract metadata + real bid/ask quote. CSV
+header columns (order irrelevant):
+
+`ts_ns,symbol,underlying,strike,expiry_ns,right,multiplier,exercise_style,settlement_type,bid,ask`
+
+Optional columns: `futures_style`, `underlying_price`, `qty`, `avg_price`.
+When `qty` and `avg_price` are both present on a row, the row also creates an
+`OptionPosition` (duplicate position symbols across sources fail closed).
+JSON can be an array, JSONL lines, or `{"chain": [...]}` / `{"rows": [...]}`.
+Every row is validated (`row.validate()`); invalid bids/asks, crossed quotes,
+bad enums, unknown fields or inconsistent metadata for one symbol fail closed.
+Example:
+
+```csv
+ts_ns,symbol,underlying,strike,expiry_ns,right,multiplier,exercise_style,settlement_type,bid,ask,underlying_price,qty,avg_price
+1700000000500000000,BTC-270108-50000-C,BTCUSDT,50000,1800000000000000000,call,1.0,european,cash,2055,2080,50131.1,1.0,2067.5
+```
+
+### Option trades file (`--options-trades`)
+
+CSV/JSON/JSONL rows: `ts_ns,symbol,price,quantity,side` (`side` = `buy`/`sell`,
+case-insensitive; JSON accepts `{"trades":[...]}` / `{"rows":[...]}` / array).
+Trades are netted into positions using contract metadata from `--options-chain`
+or `--options`: buys add, sells reduce, weighted-average entry price is kept on
+same-side adds, resets on flips, zero net positions are omitted, and trades
+after contract expiry fail closed.
+
+### Exercise / assignment
+
+Options mode auto-exercises ITM / expires OTM positions at the settlement
+underlying close for both long and short positions:
+
+- cash settlement: `cash_flow = intrinsic * multiplier * qty` (signed qty);
+- physical settlement: long call receives underlying/pays strike, long put
+  delivers underlying/receives strike; short positions are assigned with
+  mirrored signs (`underlying_delivery_qty`, `settlement_cash_flow_usd`);
+- per-position output adds `exercise_action` (`expired`, `exercised`,
+  `assigned`, `exercised_early`, `assigned_early`), `cash_settled`,
+  `settlement_cash_flow_usd`, `underlying_delivery_qty`.
+
+Optional `"exercise": {"early_exercise": true, "vol": 0.2, "steps": 200}` in the
+options JSON enables American early-exercise decisions at the settlement
+timestamp (intrinsic >= optimal American continuation value; requires `vol` or
+quote-implied volatility; European contracts never exercise early).
+
 ## Disposable L1 bar cache
 
 - Enabled for `.scid` bar loads unless `--no-cache` or `LEVIATHAN_NO_CACHE=1`.

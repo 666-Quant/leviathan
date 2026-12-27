@@ -865,3 +865,178 @@ fn real_binance_options_validation_when_env_set() {
     }
     let _ = fs::remove_dir_all(&out);
 }
+
+#[test]
+fn options_chain_and_trade_adapters_with_exercise_assignment() {
+    let dir = tmp_dir("options-chain-trades");
+    let expiry = 1_700_000_900_000_000_000i64;
+    let chain_csv = format!(
+        "ts_ns,symbol,underlying,strike,expiry_ns,right,multiplier,exercise_style,settlement_type,bid,ask,underlying_price,qty,avg_price,futures_style\n\
+         {t1},BTC_C_50,BTC,50,{expiry},call,1.0,european,physical,54,56,102,2.0,5.0,false\n\
+         {t2},BTC_C_50,BTC,50,{expiry},call,1.0,european,physical,55,57,103,,,false\n\
+         {t1},BTC_P_200,BTC,200,{expiry},put,1.0,european,cash,98,102,102,,,false\n\
+         {t2},BTC_C_10000,BTC,10000,{expiry},call,1.0,american,cash,0.5,1.0,103,1.0,0.8,false\n",
+        t1 = 1_700_000_000_500_000_000i64,
+        t2 = 1_700_000_001_500_000_000i64
+    );
+    let chain_path = dir.join("chain.csv");
+    fs::write(&chain_path, chain_csv).unwrap();
+    let trades_csv = "\
+ts_ns,symbol,price,quantity,side\n\
+1700000000500000000,BTC_P_200,90,2,buy\n\
+1700000000600000000,BTC_P_200,102,1,buy\n\
+1700000000700000000,BTC_P_200,100,1,sell\n";
+    let trades_path = dir.join("trades.csv");
+    fs::write(&trades_path, trades_csv).unwrap();
+    let spec = serde_json::json!({
+        "spec_version": 1, "id": "opt-chain-test", "symbols": ["MNQ"], "timeframe": "1s",
+        "rules": {"long_entry": "close > 0"},
+        "execution": {"mode": "options"},
+        "backtest": {"init_cash": 100000.0, "full_sample": true}
+    });
+    let spec_path = dir.join("spec.json");
+    fs::write(&spec_path, serde_json::to_string(&spec).unwrap()).unwrap();
+    let data = repo_root().join("tests/golden/rule_cli/bars.parquet");
+    let out = dir.join("out");
+    let status = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec_path.to_str().unwrap(),
+            "--data",
+            data.to_str().unwrap(),
+            "--options-chain",
+            chain_path.to_str().unwrap(),
+            "--options-trades",
+            trades_path.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(out.join("result.json")).unwrap()).unwrap();
+    assert_eq!(result["quotes_mode"], true);
+    assert_eq!(result["options_chain_rows"], 4);
+    assert_eq!(result["options_trade_rows"], 3);
+    let positions = result["positions"].as_array().unwrap();
+    assert_eq!(positions.len(), 3);
+    let by_sym = |sym: &str| positions.iter().find(|p| p["symbol"] == sym).unwrap();
+    let call = by_sym("BTC_C_50");
+    assert_eq!(call["qty"], 2.0);
+    assert_eq!(call["exercise_action"], "exercised");
+    assert_eq!(call["cash_settled"], false);
+    assert_eq!(call["underlying_delivery_qty"], 2.0);
+    assert!(call["settlement_cash_flow_usd"].as_f64().unwrap() < 0.0);
+    let put = by_sym("BTC_P_200");
+    assert_eq!(put["qty"], 2.0);
+    assert!((put["avg_price"].as_f64().unwrap() - 94.0).abs() < 1e-12);
+    assert_eq!(put["exercise_action"], "exercised");
+    assert_eq!(put["cash_settled"], true);
+    assert_eq!(put["underlying_delivery_qty"], 0.0);
+    let otm = by_sym("BTC_C_10000");
+    assert_eq!(otm["exercise_action"], "expired");
+    // JSON chain + JSONL trades should parse equivalently.
+    let chain_json = serde_json::json!({
+        "chain": [
+            {
+                "ts_ns": 1_700_000_000_500_000_000i64, "symbol": "BTC_C_50", "underlying": "BTC",
+                "strike": 50.0, "expiry_ns": expiry, "right": "call", "multiplier": 1.0,
+                "exercise_style": "european", "settlement_type": "physical", "bid": 54.0, "ask": 56.0,
+                "underlying_price": 102.0, "qty": 2.0, "avg_price": 5.0
+            },
+            {
+                "ts_ns": 1_700_000_001_500_000_000i64, "symbol": "BTC_C_50", "underlying": "BTC",
+                "strike": 50.0, "expiry_ns": expiry, "right": "call", "multiplier": 1.0,
+                "exercise_style": "european", "settlement_type": "physical", "bid": 55.0, "ask": 57.0,
+                "underlying_price": 103.0
+            }
+        ]
+    });
+    let chain_json_path = dir.join("chain.json");
+    fs::write(
+        &chain_json_path,
+        serde_json::to_string(&chain_json).unwrap(),
+    )
+    .unwrap();
+    let out2 = dir.join("out_json");
+    let status2 = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec_path.to_str().unwrap(),
+            "--data",
+            data.to_str().unwrap(),
+            "--options-chain",
+            chain_json_path.to_str().unwrap(),
+            "--out",
+            out2.to_str().unwrap(),
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status2.code(), Some(0));
+    let result2: Value =
+        serde_json::from_str(&fs::read_to_string(out2.join("result.json")).unwrap()).unwrap();
+    assert_eq!(result2["positions"][0]["exercise_action"], "exercised");
+    assert_eq!(result2["positions"][0]["underlying_delivery_qty"], 2.0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn options_early_exercise_policy_exercises_deep_itm_american_put() {
+    let dir = tmp_dir("options-early");
+    let expiry = 1_700_000_000_000_000_000i64 + 90 * 86_400 * 1_000_000_000;
+    let opts = serde_json::json!({
+        "pricing": {"rate": 0.04, "dividend_yield": 0.0, "use_american": true},
+        "exercise": {"early_exercise": true, "vol": 0.2, "steps": 200},
+        "quotes": [
+            {"ts_ns": 1_700_000_000_500_000_000i64, "symbol": "MNQ_P_200",
+             "bid": 96.0, "ask": 97.0, "underlying_price": 103.5}
+        ],
+        "positions": [{
+            "contract": {
+                "symbol": "MNQ_P_200", "underlying": "MNQ", "strike": 200.0,
+                "expiry_ns": expiry, "right": "put", "multiplier": 1.0,
+                "exercise_style": "american", "settlement_type": "cash"
+            },
+            "qty": 1.0, "avg_price": 90.0
+        }]
+    });
+    let opts_path = dir.join("options.json");
+    fs::write(&opts_path, serde_json::to_string(&opts).unwrap()).unwrap();
+    let spec = serde_json::json!({
+        "spec_version": 1, "id": "opt-early-test", "symbols": ["MNQ"], "timeframe": "1s",
+        "rules": {"long_entry": "close > 0"},
+        "execution": {"mode": "options"},
+        "backtest": {"init_cash": 100000.0, "full_sample": true}
+    });
+    let spec_path = dir.join("spec.json");
+    fs::write(&spec_path, serde_json::to_string(&spec).unwrap()).unwrap();
+    let data = repo_root().join("tests/golden/rule_cli/bars.parquet");
+    let out = dir.join("out");
+    let status = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec_path.to_str().unwrap(),
+            "--data",
+            data.to_str().unwrap(),
+            "--options",
+            opts_path.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(out.join("result.json")).unwrap()).unwrap();
+    assert_eq!(result["early_exercise"], true);
+    assert_eq!(result["positions"][0]["exercise_action"], "exercised_early");
+    assert!(result["positions"][0]["pnl_usd"].as_f64().unwrap() > 0.0);
+    let _ = fs::remove_dir_all(&dir);
+}

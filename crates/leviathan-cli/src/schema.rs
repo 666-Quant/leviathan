@@ -193,8 +193,15 @@ pub fn schema_for(kind: &str) -> Result<Value, String> {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "Leviathan options positions JSON v1",
             "type": "object",
-            "required": ["positions"],
             "properties": {
+                "exercise": {
+                    "type": "object",
+                    "properties": {
+                        "early_exercise": {"type": "boolean"},
+                        "vol": {"type": ["number", "null"]},
+                        "steps": {"type": "integer", "minimum": 1}
+                    }
+                },
                 "pricing": {
                     "type": "object",
                     "properties": {
@@ -245,8 +252,44 @@ pub fn schema_for(kind: &str) -> Result<Value, String> {
                 }
             }
         })),
+        "option-chain" => Ok(json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Leviathan option chain row (CSV columns / JSON rows)",
+            "type": "object",
+            "required": ["ts_ns", "symbol", "underlying", "strike", "expiry_ns", "right", "multiplier", "exercise_style", "settlement_type", "bid", "ask"],
+            "properties": {
+                "ts_ns": {"type": "integer"},
+                "symbol": {"type": "string"},
+                "underlying": {"type": "string"},
+                "strike": {"type": "number", "exclusiveMinimum": 0},
+                "expiry_ns": {"type": "integer"},
+                "right": {"enum": ["call", "put"]},
+                "multiplier": {"type": "number", "exclusiveMinimum": 0},
+                "exercise_style": {"enum": ["european", "american"]},
+                "settlement_type": {"enum": ["cash", "physical"]},
+                "futures_style": {"type": "boolean"},
+                "bid": {"type": "number", "exclusiveMinimum": 0},
+                "ask": {"type": "number", "minimum": 0},
+                "underlying_price": {"type": ["number", "null"]},
+                "qty": {"type": ["number", "null"]},
+                "avg_price": {"type": ["number", "null"]}
+            }
+        })),
+        "option-trades" => Ok(json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Leviathan option trade row (CSV columns / JSON rows)",
+            "type": "object",
+            "required": ["ts_ns", "symbol", "price", "quantity", "side"],
+            "properties": {
+                "ts_ns": {"type": "integer"},
+                "symbol": {"type": "string"},
+                "price": {"type": "number", "minimum": 0},
+                "quantity": {"type": "number", "exclusiveMinimum": 0},
+                "side": {"enum": ["buy", "sell"]}
+            }
+        })),
         other => Err(format!(
-            "unknown schema kind {other:?} (expected spec|output|trade|option)"
+            "unknown schema kind {other:?} (expected spec|output|trade|option|option-chain|option-trades)"
         )),
     }
 }

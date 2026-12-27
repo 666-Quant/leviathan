@@ -81,3 +81,18 @@ All three runs have identical trade lists, metrics and ending equity (the only
 equity difference is normalized-parquet round-trip ~1.5e-11). The removed
 Nautilus v2 bridge diverged on the first case at trade #69; the clean canonical
 oracle and Leviathan agree across all three real slices.
+
+## Wide dual-run: all 41 desk strategy cards (2026-12-27)
+
+Full artifact: `docs/WIDE_DUAL_RUN_2026-12-27.json`.
+
+- Data: real cached **MNQH27-CME 5s** bars (`304,024` rows, SHA-256
+  `8f5a538ff26203c01532de265962034ca06372ac096bd10a87dd17ef9f8f7577`).
+- Oracle: clean canonical Stage 2 (`stage2_exact` + closed-quantity fix).
+- Engine: Leviathan v0.2.0 `leviathan run` through the desk adapter.
+- Config: card rules/params (existing Stage 2 params where present, otherwise
+  first card grid values), card stop/target risk, fixed contracts from card
+  sizing, fee 0.94 USD/side, latency 2 ms, slippage 1 tick, init cash 100k.
+- **Result: 41/41 cards exact trade-by-trade, 0 errors, 0 mismatches;
+  78,023/78,023 total trades; max equity abs diff `1.46e-11`** (normalized
+  Parquet round-trip only).

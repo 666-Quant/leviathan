@@ -49,7 +49,7 @@ unsafe fn cstr_to_str<'a>(p: *const c_char, name: &str) -> Result<&'a str, Strin
 /// Library version string (static storage).
 #[no_mangle]
 pub extern "C" fn leviathan_stage2_version() -> *const c_char {
-    static V: &[u8] = b"leviathan 0.2.0\0";
+    static V: &[u8] = b"leviathan 0.3.0\0";
     V.as_ptr() as *const c_char
 }
 

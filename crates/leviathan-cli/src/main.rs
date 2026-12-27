@@ -3,6 +3,7 @@
 
 mod bench;
 mod l2;
+mod options_io;
 mod pipeline;
 mod schema;
 
@@ -51,6 +52,12 @@ pub struct RunArgs {
     /// Optional options JSON for options-mode settlement/backtest.
     #[arg(long)]
     pub options: Option<PathBuf>,
+    /// Optional real option chain file (CSV/JSON/JSONL) with quotes/contracts.
+    #[arg(long)]
+    pub options_chain: Option<PathBuf>,
+    /// Optional real option trades file (CSV/JSON/JSONL) to net positions.
+    #[arg(long)]
+    pub options_trades: Option<PathBuf>,
     /// Optional JSON matrix for PBO/CSCV: {"returns": [[...], ...]}.
     #[arg(long)]
     pub pbo_matrix: Option<PathBuf>,
