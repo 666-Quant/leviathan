@@ -1,0 +1,18 @@
+{
+  "positions": [
+    {
+      "contract": {
+        "symbol": "MES_C_5700",
+        "underlying": "MES",
+        "strike": 5700.0,
+        "expiry_ns": 1727740800000000000,
+        "right": "call",
+        "multiplier": 5.0,
+        "exercise_style": "european",
+        "settlement_type": "cash"
+      },
+      "qty": 1.0,
+      "avg_price": 20.0
+    }
+  ]
+}

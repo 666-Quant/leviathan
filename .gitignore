@@ -1,0 +1,7 @@
+/target/
+.novate-cache/
+benches/results/
+results/
+*.tmp
+__pycache__/
+.DS_Store

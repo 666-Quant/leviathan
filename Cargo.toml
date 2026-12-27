@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/novate-core",
+    "crates/novate-data",
+    "crates/novate-strategy",
+    "crates/novate-metrics",
+    "crates/novate-cli",
+    "crates/novate-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["666-Quant"]
+repository = "https://github.com/666-Quant/novate"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+memmap2 = "0.5"
+clap = { version = "4", features = ["derive"] }
+arrow-array = "60.2"
+arrow-schema = "60.2"
+parquet = { version = "60.2", default-features = false, features = ["arrow", "snap", "zstd"] }
+rayon = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+novate-core = { path = "crates/novate-core" }
+novate-data = { path = "crates/novate-data" }
+novate-strategy = { path = "crates/novate-strategy" }
+novate-metrics = { path = "crates/novate-metrics" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.bench]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

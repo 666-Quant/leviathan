@@ -1,0 +1,19 @@
+[package]
+name = "novate-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "novate_stage2"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+novate-core = { workspace = true }
+novate-data = { workspace = true }
+novate-strategy = { workspace = true }
+novate-metrics = { workspace = true }
+serde_json = { workspace = true }

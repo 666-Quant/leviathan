@@ -1,0 +1,37 @@
+{
+  "spec_version": 1,
+  "id": "rule-cli-golden",
+  "symbols": [
+    "MNQ"
+  ],
+  "timeframe": "1s",
+  "params": {},
+  "rules": {
+    "long_entry": "close > open and bar_index % 17 == 0",
+    "short_entry": "close < open and bar_index % 23 == 0",
+    "long_exit": "bar_index % 97 == 0 and close < open",
+    "short_exit": "bar_index % 101 == 0 and close > open"
+  },
+  "costs": {
+    "fee_per_side_usd": 0.94,
+    "slippage_ticks": 1
+  },
+  "risk": {
+    "stop_ticks": 20,
+    "target_ticks": 40,
+    "sizing": {
+      "mode": "fixed_contracts",
+      "contracts": 1
+    }
+  },
+  "execution": {
+    "mode": "bar",
+    "latency_ms": 2.0
+  },
+  "backtest": {
+    "init_cash": 100000.0,
+    "start": 0,
+    "end": 300,
+    "full_sample": true
+  }
+}

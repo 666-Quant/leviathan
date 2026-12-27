@@ -1,0 +1,17 @@
+{
+  "spec_version": 1,
+  "id": "mesz24-bench-parity",
+  "symbols": ["MES"],
+  "timeframe": "1s",
+  "params": {},
+  "rules": {
+    "long_entry": "close > shift(close, 1) and bar_index % 17 == 0",
+    "short_entry": "close < shift(close, 1) and bar_index % 23 == 0",
+    "long_exit": "bar_index % 97 == 0 and close < shift(close, 1)",
+    "short_exit": "bar_index % 101 == 0 and close > shift(close, 1)"
+  },
+  "costs": {"fee_per_side_usd": 0.94, "slippage_ticks": 1},
+  "risk": {"stop_ticks": 16, "target_ticks": 32, "sizing": {"mode": "fixed_contracts", "contracts": 1}},
+  "execution": {"mode": "bar", "latency_ms": 2.0},
+  "backtest": {"init_cash": 100000.0, "start": 0, "end": 20000, "full_sample": true}
+}

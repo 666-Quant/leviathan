@@ -1,0 +1,31 @@
+{
+  "spec_version": 1,
+  "id": "momentum-example",
+  "symbols": ["MES"],
+  "timeframe": "1s",
+  "features": ["close", "open", "bar_index"],
+  "params": {"stop_ticks": 16, "rr": 2.0},
+  "rules": {
+    "long_entry": "close > open and bar_index % 17 == 0",
+    "short_entry": "close < open and bar_index % 23 == 0",
+    "long_exit": "bar_index % 97 == 0 and close < open",
+    "short_exit": "bar_index % 101 == 0 and close > open"
+  },
+  "costs": {"fee_per_side_usd": 0.94, "slippage_ticks": 1},
+  "risk": {
+    "stop_ticks": "stop_ticks",
+    "rr": "rr",
+    "sizing": {"mode": "fixed_contracts", "contracts": 1, "max_contracts": 10}
+  },
+  "execution": {"mode": "bar", "latency_ms": 2.0},
+  "backtest": {"init_cash": 100000.0, "full_sample": true},
+  "validation": {
+    "objective": "net_sharpe",
+    "walk_forward": {"windows": 4, "anchored": false, "min_train_frac": 0.5},
+    "stress": {"fee_multiplier": 2.0, "slippage_multiplier": 2},
+    "mc": {"paths": 200, "block_days": 5, "seed": 42},
+    "dsr": {"n_trials": 1},
+    "gate_a": {"min_trades": 10, "min_profit_factor": 1.0},
+    "gate_b": {"min_trades": 10, "min_net_sharpe": 0.0, "max_drawdown_pct": 50.0, "min_oos_sharpe": 0.0}
+  }
+}

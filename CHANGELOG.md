@@ -1,0 +1,38 @@
+# Changelog
+
+## [0.1.0] — 2026-12-27
+
+Initial public release.
+
+### Added
+
+- Pure-Rust workspace: `novate-core`, `novate-data`, `novate-strategy`,
+  `novate-metrics`, `novate-cli` (`novate` binary), `novate-ffi` (optional C ABI).
+- Stage 2 bar engine: latency queue, high-first brackets, stop rejection,
+  slippage/fee accounting, shared-equity `risk_pct` sizing, synthetic
+  end-of-data close, multi-symbol shared account.
+- Tick execution engine over real `.scid` records (bucket-aligned bars,
+  latency/bracket semantics).
+- Sierra `.scid` (mmap + streaming) and `.depth` readers, Parquet bars I/O and
+  equity/trades Parquet output, CME trading calendar (DST + 17:00 roll),
+  disposable L1 cache.
+- Strict strategy spec v1, feature registry (L1/derived/L2 columns), rule parser
+  -> AST -> stack bytecode VM.
+- Metrics matching the Stage 2 schema, monthly returns, drawdown episodes,
+  Gate A/B, walk-forward splits (parallel folds), stress, Monte Carlo block
+  bootstrap, DSR, PBO/CSCV.
+- L2 book replay with depth features and depth-VWAP primitives; options
+  metadata, Black-Scholes European price/Greeks, expiry settlement.
+- CLI: `run`, `validate`, `bench`, `inspect`, `schema`; JSON schemas; exit-code
+  contract; `--dry-run`, `--fail-fast`, `--threads`, `--no-cache`, `--json-log`.
+- Golden parity fixtures from the Stage 2 oracle (single/multi-symbol) and
+  optional real `MESZ24-CME.scid` 20k slice test (274 trades, bit-exact equity).
+- Parser fail-closed tests, property tests, FFI test, CI/release workflows,
+  docs (architecture, semantics, formats, strategy spec, CLI, metrics,
+  limitations, benchmarks, integration), examples and benchmark runner.
+
+### Verified performance (real MESZ24-CME.scid, i7-5500U)
+
+- 20k bars: ~5–6 ms; 1M bars: ~146–163 ms; 4M bars warm: 0.466–0.631 s
+  (best 0.466 s; final runs 0.485–0.578 s), peak RSS ~190–195 MB. See
+  `docs/BENCHMARKS.md`.
