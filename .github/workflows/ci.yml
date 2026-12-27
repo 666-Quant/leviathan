@@ -55,6 +55,9 @@ jobs:
     name: Fuzz smoke (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # rust-toolchain.toml pins stable for normal builds; override for fuzz.
+      RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
