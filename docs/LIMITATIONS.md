@@ -149,11 +149,15 @@
 
 - Benchmark numbers are machine-specific (Intel i7-5500U, 7.6 GB RAM) and use
   the deterministic bench signal pattern; cold-disk first run is slower.
-- After the deterministic optimization pass (parallel `.scid` block decode,
-  chunked parallel OHLC rounding, hoisted scale, parallel `--threads` grid
-  scoring) 4M bar warm runs are ~278–321 ms on the reference machine (4-thread
-  Rayon; bit-exact hashes unchanged, ~204 MB peak RSS; single-thread
-  `RAYON_NUM_THREADS=1` ~430 ms / ~197 MB). Tick benchmark mode exists
-  (`bench --mode tick`) but no large-scale tick throughput claim is made here.
+- After the deterministic optimization passes (parallel `.scid` block decode,
+  chunked OHLC pre-rounding overlapped with the sequential state machine,
+  hoisted scale, signal-loop counters, parallel `--threads` grid scoring) 4M
+  bar warm runs are ~246–254 ms portable / ~230–232 ms native on the reference
+  machine (4-thread Rayon; bit-exact hashes unchanged, ~216 MB peak RSS). Tick
+  benchmark mode exists (`bench --mode tick`) but no large-scale tick
+  throughput claim is made here.
 - The sequential state machine still processes one bar symbol-loop at a time;
-  load/pre-rounding/extras parallelism does not change event ordering.
+  load/pre-rounding/extras parallelism does not change event ordering. Full
+  disk-read/simulation overlap is not implemented (`.scid` decode is parallel
+  blocks and OHLC pre-rounding overlaps simulation); PGO/BOLT tooling was not
+  available on the benchmark host (native `target-cpu` was measured).

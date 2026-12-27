@@ -6,7 +6,8 @@
 
 - Parallel block `.scid` decode with small per-worker buffers + memory-light OHLC bench loader; parallel chunked OHLC rounding inside the engine; hoisted per-symbol price scale; unchecked bitset reads after validation; preallocated trades buffer.
 - Auto-PBO grid evaluation and walk-forward train-fold grid scoring parallelized with `--threads > 1` (deterministic order/tie-breaking).
-- 4M bar warm benchmark: ~278–321 ms vs 466–631 ms baseline (same equity SHA-256, 4,654 trades); peak RSS ~204 MB. See `docs/BENCHMARKS.md`.
+- 4M bar warm benchmark: ~246–254 ms portable / ~230–232 ms native vs 466–631 ms baseline (same equity SHA-256, 4,654 trades); peak RSS ~216 MB. Signal-loop counters and overlapped OHLC pre-rounding producer; see `docs/BENCHMARKS.md`.
+- Real strategy comparison vs official Python `nautilus_trader==2.0.0rc12`: MNQ 5s Bollinger+RSI, full 304,024 bars, 4,843/4,843 trades exact, equity exact (max diff 0), 0.162 s vs 4.424 s (~27× faster). See `docs/NAUTILUS_COMPARISON.md`.
 
 ## [0.3.0] — 2026-12-27
 

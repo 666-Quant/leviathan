@@ -63,9 +63,10 @@
 - Performance pass: `.scid` loads decode fixed 64K-record blocks in parallel
   via Rayon (small per-worker buffers, deterministic block order); the engine
   pre-rounds OHLC chunks (131K bars) in parallel with the exact same
-  `round_bar_value` function, while the state machine itself remains sequential
-  and bit-exact. Auto-PBO/walk-forward grid scoring parallelizes independent
-  configs with `--threads > 1` and preserves result order/tie-breaking.
+  `round_bar_value` function on a producer thread overlapped with sequential
+  simulation of the previous chunk, while the state machine itself remains
+  sequential and bit-exact. Auto-PBO/walk-forward grid scoring parallelizes
+  independent configs with `--threads > 1` and preserves result order/tie-breaking.
 
 ## Tick engine design
 

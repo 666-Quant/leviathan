@@ -44,18 +44,21 @@ signal pattern, single-threaded engine.
 
 | Slice | Time (warm cache) | Timings | Peak RSS | Trades |
 |---:|---:|---|---:|---:|
-| 20,000 bars | **3.4–3.6 ms** | load 1.5 ms / signals 0.2 ms / simulate 1.6–1.8 ms | 6.1 MB | 274 |
-| 1,000,000 bars | **73–85 ms** | load 22–27 ms / signals 5.8 ms / simulate 45–52 ms | 64.9 MB | 1,786 |
-| 4,000,000 bars | **278–321 ms** | load 84–100 ms / signals 22–30 ms / simulate 169–190 ms | 204 MB | 4,654 |
+| 20,000 bars | **3.5 ms** | load 1.6 ms / signals 0.2 ms / simulate 1.75 ms | 6.1 MB | 274 |
+| 1,000,000 bars | **65–71 ms** | load 22–23 ms / signals 4.7–5.2 ms / simulate 39–42 ms | 75 MB | 1,786 |
+| 4,000,000 bars | **246–254 ms** | load 80–87 ms / signals 17–20 ms / simulate 132–148 ms | 216 MB | 4,654 |
 
-After the 2026-12-27 optimization pass (parallel block `.scid` decode +
-chunked parallel OHLC rounding on a 4-thread Rayon pool; state machine remains
-sequential and outputs are bit-exact, same equity SHA-256 hashes; single-thread
-`RAYON_NUM_THREADS=1` 4M run ~430 ms / ~197 MB).
+After the 2026-12-27 optimization passes (parallel block `.scid` decode +
+chunked OHLC pre-rounding overlapped with the sequential state machine; state
+machine remains sequential and outputs are bit-exact, same equity SHA-256
+hashes; native `target-cpu` variant: 4M ~230 ms / 1M ~65 ms). Earlier baseline
+was 466–631 ms at 4M bars. See `docs/BENCHMARKS.md` and
+`docs/NAUTILUS_COMPARISON.md` (real strategy vs official Python Nautilus: 4,843
+trades exact, 0.162 s vs 4.424 s ≈ 27× faster).
 
-Targets: 4M bar warm ≤ 1.0 s (stretch ≤ 0.5 s; best observed ~0.28 s after the
-optimization pass), RSS ≤ 256 MB, 20k bar parity ≤ 10 ms. Full numbers and
-commands: `docs/BENCHMARKS.md`.
+Targets: 4M bar warm ≤ 1.0 s (stretch ≤ 0.5 s; best observed ~0.23–0.25 s
+after the optimization passes), RSS ≤ 256 MB, 20k bar parity ≤ 10 ms. Full
+numbers and commands: `docs/BENCHMARKS.md`.
 
 **Real-data parity:** on the 20,000-bar `MESZ24-CME.scid` slice, Leviathan matches the
 frozen Stage 2 oracle: **274/274 trades** and **bit-exact equity** (SHA-256 of the

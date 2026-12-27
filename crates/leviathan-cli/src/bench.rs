@@ -203,26 +203,43 @@ fn bench_inner(args: &BenchArgs) -> Result<i32, String> {
     let mut se = vec![0u64; words];
     let mut sx = vec![0u64; words];
     let mut prev = close[0];
+    let mut m17 = 0usize;
+    let mut m23 = 0usize;
+    let mut m97 = 0usize;
+    let mut m101 = 0usize;
     for i in 0..n {
         let c = close[i];
         let up = c > prev;
         let down = c < prev;
-        if up && i % 17 == 0 {
+        if up && m17 == 0 {
             le[i >> 6] |= 1u64 << (i & 63);
         }
-        if down && i % 23 == 0 {
+        if down && m23 == 0 {
             se[i >> 6] |= 1u64 << (i & 63);
         }
-        if i % 97 == 97 % 97 && false {
-            // placeholder reserved
-        }
-        if i % 97 == 0 && down {
+        if m97 == 0 && down {
             lx[i >> 6] |= 1u64 << (i & 63);
         }
-        if i % 101 == 0 && up {
+        if m101 == 0 && up {
             sx[i >> 6] |= 1u64 << (i & 63);
         }
         prev = c;
+        m17 += 1;
+        if m17 == 17 {
+            m17 = 0;
+        }
+        m23 += 1;
+        if m23 == 23 {
+            m23 = 0;
+        }
+        m97 += 1;
+        if m97 == 97 {
+            m97 = 0;
+        }
+        m101 += 1;
+        if m101 == 101 {
+            m101 = 0;
+        }
     }
     let signals = SignalBits {
         long_entry: BitSet::from_words(le, n),

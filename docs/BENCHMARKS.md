@@ -73,28 +73,39 @@ order, rounding and outputs; all golden/real parity hashes unchanged):
 - Parallel block `.scid` decode (Rayon, 64K-record blocks, small per-worker
   read buffers; no full mmap body residency) and a memory-light OHLC bench
   loader (volume columns skipped).
-- Chunked parallel OHLC rounding in the engine (same `round_bar_value` function
-  per bar, 131K-bar chunks); per-symbol `10^precision` scale hoisted out of the
-  per-bar loop; unchecked bitset reads after length validation; preallocated
-  trades buffer.
+- Background OHLC-rounding producer: chunked parallel rounding (131K-bar
+  chunks) overlaps with the sequential simulation of the previous chunk; the
+  state machine order and per-bar values are identical.
+- Signal loop uses modulo counters instead of repeated `%`; per-symbol
+  `10^precision` scale hoisted out of the per-bar loop; unchecked bitset reads
+  after length validation; preallocated trades buffer.
 - Parallel auto-PBO grid evaluation and walk-forward train-fold grid scoring
   when `--threads > 1` (deterministic ordered collection/tie-breaking).
-- Benchmark output reports `parallel_threads` (Rayon decode/pre-round pool;
-  the state-machine simulation itself remains sequential).
+- Native build variant (`RUSTFLAGS="-C target-cpu=native"`); portable release
+  build remains default.
 
 Measured on the same machine (i7-5500U, 4 logical CPUs, warm page cache,
-real `MESZ24-CME.scid`), default 4 Rayon threads:
+real `MESZ24-CME.scid`), portable default 4 Rayon threads:
 
-| Bars | Before total | After total | After load | After signals | After simulate | After peak RSS |
-|---:|---:|---:|---:|---:|---:|---:|
-| 20,000 | 5.0–5.7 ms | **3.4–3.6 ms** | 1.5 ms | 0.2 ms | 1.6–1.8 ms | 6.1 MB |
-| 1,000,000 | 146–163 ms | **73–85 ms** | 22–27 ms | 5.8 ms | 45–52 ms | 64.9 MB |
-| 4,000,000 | 466–631 ms | **278–321 ms** | 84–100 ms | 22–30 ms | 169–190 ms | 203.9–204.1 MB |
+| Bars | Before total | After portable | After native | Load | Signals | Simulate | Peak RSS |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20,000 | 5.0–5.7 ms | **3.5 ms** | — | 1.6 ms | 0.17 ms | 1.75 ms | 6.1 MB |
+| 1,000,000 | 146–163 ms | **65–71 ms** | **65 ms** | 22–23 ms | 4.7–5.2 ms | 39–42 ms | 75 MB |
+| 4,000,000 | 466–631 ms | **246–254 ms** | **230–232 ms** | 80–87 ms | 17–20 ms | 132–148 ms | 216 MB |
 
 Bit-exact outputs are unchanged: 20k equity hash
 `4b5deba7e41a1768ac405b49b517b30d5beba5a5ec459408fc43791d81e8a7d4`,
 1M `92db0f5b8a8865599f1c1a33667346a653c3da704872ec5dc9ccd0a050025325`,
 4M `996a8dea12aa14291daac84072e6def0f2dde122b0fdd520c4e7099ee23e7420`
-(all 274 / 1,786 / 4,654 trades identical). With `RAYON_NUM_THREADS=1` the
-4M warm run is ~430 ms (single-thread improvement from scale hoist/pre-round;
-peak RSS ~196.5 MB). Tick bench 20k records: 7.0 ms (208 trades).
+(all 274 / 1,786 / 4,654 trades identical). Tick bench 20k records: 7.0 ms
+(208 trades). `RYON`/PGO/BOLT tools were not installed on the benchmark host;
+native `target-cpu` was measured separately.
+
+## Leviathan vs vanilla Python Nautilus (real strategy)
+
+Strategy `2026-12-26-mnq5s-bollinger-mean-reversion` on real cached MNQH27-CME
+5s bars, stop 20 / target 40 ticks, fee 0.94/side, slip 2 ticks, latency 2 ms,
+fixed 1 contract, official `nautilus_trader==2.0.0rc12`:
+see `docs/NAUTILUS_COMPARISON.md`. Result on full 304,024 bars:
+4,843/4,843 trades exact, bit-exact equity, 0.162 s (Leviathan bridge) vs
+4.424 s (vanilla Python Nautilus) — ~27× faster.

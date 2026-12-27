@@ -325,32 +325,6 @@ struct SymbolState<'a> {
     cur_c: f64,
 }
 
-impl<'a> SymbolState<'a> {
-    /// Round one contiguous bar chunk in parallel with the exact same
-    /// `round_bar_value` function/order used inside the serial loop.
-    fn rounded_chunk(&self, start: usize, end: usize) -> Vec<[f64; 4]> {
-        let prec = self.precision;
-        let scale = self.scale;
-        let o = &self.o[start..end];
-        let h = &self.h[start..end];
-        let l = &self.l[start..end];
-        let c = &self.c[start..end];
-        o.par_iter()
-            .zip(h.par_iter())
-            .zip(l.par_iter())
-            .zip(c.par_iter())
-            .map(|(((&ov, &hv), &lv), &cv)| {
-                [
-                    round_bar_value(ov, prec, scale),
-                    round_bar_value(hv, prec, scale),
-                    round_bar_value(lv, prec, scale),
-                    round_bar_value(cv, prec, scale),
-                ]
-            })
-            .collect()
-    }
-}
-
 struct Sim<'a> {
     n: usize,
     n_symbols: usize,
@@ -1137,19 +1111,76 @@ impl<'a> Sim<'a> {
 
     fn run(&mut self) {
         const CHUNK: usize = 131_072;
-        let mut i0 = 0usize;
-        while i0 < self.n {
-            let i1 = (i0 + CHUNK).min(self.n);
-            let rounded: Vec<Vec<[f64; 4]>> = self
-                .symbols
-                .par_iter()
-                .map(|st| st.rounded_chunk(i0, i1))
-                .collect();
-            for i in i0..i1 {
-                self.step(i, &rounded, i - i0);
-            }
-            i0 = i1;
+        #[derive(Clone, Copy)]
+        struct RoundSpec<'a> {
+            o: &'a [f64],
+            h: &'a [f64],
+            l: &'a [f64],
+            c: &'a [f64],
+            prec: i32,
+            scale: f64,
         }
+        impl RoundSpec<'_> {
+            fn round(&self, start: usize, end: usize) -> Vec<[f64; 4]> {
+                let o = &self.o[start..end];
+                let h = &self.h[start..end];
+                let l = &self.l[start..end];
+                let c = &self.c[start..end];
+                let prec = self.prec;
+                let scale = self.scale;
+                o.par_iter()
+                    .zip(h.par_iter())
+                    .zip(l.par_iter())
+                    .zip(c.par_iter())
+                    .map(|(((&ov, &hv), &lv), &cv)| {
+                        [
+                            round_bar_value(ov, prec, scale),
+                            round_bar_value(hv, prec, scale),
+                            round_bar_value(lv, prec, scale),
+                            round_bar_value(cv, prec, scale),
+                        ]
+                    })
+                    .collect()
+            }
+        }
+        let specs: Vec<RoundSpec<'a>> = self
+            .symbols
+            .iter()
+            .map(|st| RoundSpec {
+                o: st.o,
+                h: st.h,
+                l: st.l,
+                c: st.c,
+                prec: st.precision,
+                scale: st.scale,
+            })
+            .collect();
+        let n = self.n;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(usize, Vec<Vec<[f64; 4]>>)>(2);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut i0 = 0usize;
+                while i0 < n {
+                    let i1 = (i0 + CHUNK).min(n);
+                    let rounded: Vec<Vec<[f64; 4]>> =
+                        specs.par_iter().map(|sp| sp.round(i0, i1)).collect();
+                    if tx.send((i0, rounded)).is_err() {
+                        break;
+                    }
+                    i0 = i1;
+                }
+            });
+            let mut i0 = 0usize;
+            while i0 < n {
+                let (chunk_start, rounded) = rx.recv().expect("rounding producer");
+                debug_assert_eq!(chunk_start, i0);
+                let i1 = (i0 + CHUNK).min(n);
+                for i in i0..i1 {
+                    self.step(i, &rounded, i - i0);
+                }
+                i0 = i1;
+            }
+        });
         self.finalize();
     }
 }
