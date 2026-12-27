@@ -29,8 +29,9 @@
 - Options: Black-76 futures-style pricing, American CRR tree, implied-vol
   solver, real quote replay with IV/Greeks/mid-PnL (`quotes` + `pricing`).
 - Tick benchmark mode (`leviathan bench --mode tick`); fuzz targets in `fuzz/`.
-- `orderflow-backtest` adapter supports `ORDERFLOW_STAGE2_BACKEND=leviathan`
-  via ctx-to-Parquet/spec bridge with legacy-compatible return schema.
+- `orderflow-backtest` uses `leviathan-bridge` as its default Stage 2 backend
+  (Python `stage2_rust.py` + Rust `orderflow-cli`); the optional subprocess
+  adapter remains for CLI-based dual-run/parity runs.
 
 ## [0.1.0] — 2026-12-27
 

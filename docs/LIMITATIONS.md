@@ -38,9 +38,9 @@
   one-second buckets (bucket-aligned mid OHLC + real tick stream). Continuous
   multi-contract stitching is not implemented in Leviathan; pass the real
   contract `.scid` or a pre-adjusted file.
-- Multi-symbol bar semantics follow the legacy Rust bridge loop; Nautilus v2
-  bar-group ordering can differ from the legacy Python per-symbol quirk (the
-  golden multi-symbol fixture is generated from the legacy Rust oracle).
+- Multi-symbol bar semantics follow the legacy Rust bridge loop and clean
+  `stage2_exact` semantics; locked by the golden multi-symbol fixture
+  (`tests/golden/multi_symbol`).
 - Walk-forward without `param_grid` uses fixed params (`selection_source =
   fixed_params`); with `param_grid` it selects the best config on each train
   fold by `validation.objective` (maximized; `max_drawdown_pct` minimized) and
@@ -103,13 +103,20 @@
 
 ### Integration
 
-- `orderflow-backtest` optional backend switch is
-  `ORDERFLOW_STAGE2_BACKEND=leviathan`; default production remains `nautilus-v2`.
-  The desk-side one-week dual-run/cutover is an operational decision not yet
-  forced.
+- `orderflow-backtest` now uses `leviathan-bridge` as its Stage 2 backend
+  (`stage2_backend = "leviathan"`; CLI tick path remains `rust-ticks`). The old
+  `crates/nautilus-bridge` and `crates/nautilus-patches` were removed from the
+  desk repo. A full one-week dual-run across all desk strategy cards is still
+  an operational acceptance step owned by the desk; only the real MNQ 5s
+  strategy dual-run (304,024 bars, 4,073/4,073 trades vs the clean oracle) is
+  recorded so far in `docs/DUAL_RUN_REPORT.md`.
 - Raw `.scid`/`.depth` files are not committed to this public repo;
   `tests/real_data/` contains only oracle summaries/specs. Tests activate with
   `LEVIATHAN_REAL_SCID`.
+- The latest GitHub release is `v0.1.0` (older than the post-release commits
+  adding `leviathan-bridge`, parity fixes and real dual-run); a new release tag
+  (`v0.2.0`) and crates.io publication are pending. Release assets currently
+  package the `leviathan` binary only, not `libleviathan_bridge`.
 - Fuzz targets are provided but not run in regular CI (run manually/nightly).
 - Coverage is measured and uploaded as a CI artifact, but no hard fail-under
   threshold is enforced yet.
