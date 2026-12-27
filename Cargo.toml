@@ -8,6 +8,7 @@ members = [
     "crates/leviathan-metrics",
     "crates/leviathan-cli",
     "crates/leviathan-ffi",
+    "crates/leviathan-bridge",
 ]
 
 [workspace.package]

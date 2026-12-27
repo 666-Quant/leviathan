@@ -10,6 +10,7 @@
 | `leviathan-metrics` | `lib` | Metrics, monthly returns, drawdown episodes, Gate A/B, walk-forward splits, deterministic PRNG, Monte Carlo block bootstrap, DSR, PBO/CSCV |
 | `leviathan-cli` | `main`, `pipeline`, `bench`, `l2`, `schema` | `leviathan` binary and end-to-end orchestration |
 | `leviathan-ffi` | `lib` | Optional C ABI (`leviathan_stage2_version`, `leviathan_stage2_run`, `leviathan_stage2_free`) |
+| `leviathan-bridge` | `lib` | Stage 2 Rust API + C ABI bridge for `orderflow-backtest` (`run_stage2`, `stage2_run`, `stage2_free_trades`, `stage2_trade_size`, `stage2_version`) |
 
 ## Data flow
 

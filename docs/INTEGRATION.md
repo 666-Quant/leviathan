@@ -2,7 +2,29 @@
 
 Leviathan is an independent public repo (`666-Quant/leviathan`). The private
 `orderflow-backtest` research desk remains the Stage 1 / orchestration / UI
-system and keeps `nautilus-v2` as its current production Stage 2 backend.
+system and now uses Leviathan as its Stage 2 backend. The former
+`nautilus-bridge` (NautilusTrader v2 C ABI) has been removed from the desk repo;
+its Stage 2 bridge role is provided by `crates/leviathan-bridge` in this repo.
+
+## Stage 2 bridge crate (`leviathan-bridge`)
+
+`leviathan-bridge` exposes both a safe Rust API (`run_stage2`) and the legacy
+Stage 2 C ABI (`stage2_run`, `stage2_free_trades`, `stage2_trade_size`,
+`stage2_version`) so `orderflow-backtest` (`orderflow-cli` and Python
+`stage2_rust.py`) can link/load it directly:
+
+- Build shared library:
+  `cargo build --release -p leviathan-bridge` →
+  `target/release/libleviathan_bridge.so` (or `.dylib` / `.dll`).
+- Inputs: shared timestamps, per-symbol bar arrays, precomputed signal masks
+  (`le/lx/se/sx`), instrument metadata, stop/target ticks, fees, slippage,
+  latency and sizing config.
+- Output: per-bar equity array and C-layout `Stage2Trade` array (64 bytes,
+  identical ABI layout to the removed bridge).
+- Semantics: clean canonical Stage 2 contract (`docs/SEMANTICS.md`), including
+  the partial-close closed-quantity fix (`tests/golden/partial_close_qty/`).
+  Parity is locked by `crates/leviathan-bridge/tests/golden_parity.rs` over all
+  golden fixtures (single/multi-symbol, risk sizing, latency, brackets).
 
 ## Planned backend contract
 
@@ -77,9 +99,10 @@ A thin desk-side adapter (kept in `orderflow-backtest`, not in this repo) should
 5. At least one week of dual-run (`leviathan` vs `nautilus-v2`) on real desk jobs
    shows no unexplained differences.
 
-Until cutover completes, `nautilus-v2` stays production; Leviathan remains
-available for parallel verification. This repository does not modify the
-`orderflow-backtest` production worker or SierraChart services.
+The desk cutover is implemented: `nautilus-bridge` is removed from
+`orderflow-backtest`, `orderflow-cli` and `stage2_rust.py` use
+`leviathan-bridge`, and the Stage 2 backend label is `leviathan` (tick path:
+`rust-ticks`). This repository does not modify SierraChart services.
 
 ## Dual-run status in this workspace
 

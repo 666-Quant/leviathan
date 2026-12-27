@@ -4,6 +4,10 @@
 
 ### Added / fixed
 
+- New `leviathan-bridge` crate: safe `run_stage2` Rust API plus legacy-compatible
+  Stage 2 C ABI (`stage2_run`, `stage2_free_trades`, `stage2_trade_size`,
+  `stage2_version`) for `orderflow-backtest`, replacing its removed
+  `nautilus-bridge` dependency. Golden-fixture parity test covers all fixtures.
 - Clean Stage 2 canonical semantics: trade records now store the actually
   closed quantity on partial closes (entry fee allocated proportionally); locked
   by `tests/golden/partial_close_qty/` (the `same_bar_flip`/real MNQ overlap

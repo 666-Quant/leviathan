@@ -1,0 +1,19 @@
+[package]
+name = "leviathan-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Stage 2 bridge (Rust API + C ABI) exposing the Leviathan bar engine to orderflow-backtest"
+
+[lib]
+name = "leviathan_bridge"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+leviathan-core = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
