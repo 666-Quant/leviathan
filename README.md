@@ -125,6 +125,7 @@ crates/leviathan-strategy/  spec, features, rule parser/bytecode VM
 crates/leviathan-metrics/   statistics, gates, validation algorithms
 crates/leviathan-cli/       binary `leviathan` (run/validate/bench/inspect/schema)
 crates/leviathan-ffi/       optional C ABI cdylib
+crates/leviathan-bridge/    Stage 2 bridge (Rust + C ABI) for orderflow-backtest
 docs/                    architecture, semantics, formats, CLI, metrics, limits
 tests/golden/            oracle-generated parity fixtures + rule CLI fixture
 tests/real_data/         MESZ24 20k oracle summary + spec (no raw market data)
