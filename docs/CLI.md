@@ -92,6 +92,8 @@ leviathan schema --kind option
 | `LEVIATHAN_NO_CACHE=1` | disable L1 bar cache |
 | `LEVIATHAN_CACHE_DIR` | override cache directory (default `.leviathan-cache`) |
 | `LEVIATHAN_REAL_SCID` | path used by optional real-data parity test |
+| `LEVIATHAN_REAL_L2_DEPTH` / `LEVIATHAN_REAL_L2_BARS` | optional real Binance L2 `.depth` + bars validation test |
+| `LEVIATHAN_REAL_OPTIONS_JSON` / `LEVIATHAN_REAL_OPTIONS_BARS` | optional real Binance options quotes + bars validation test |
 
 ## Example output files
 

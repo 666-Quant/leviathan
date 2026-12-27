@@ -18,11 +18,11 @@ PBO/CSCV.
 - **Binary:** `leviathan`
 - **Crates:** `leviathan-core`, `leviathan-data`, `leviathan-strategy`, `leviathan-metrics`, `leviathan-cli`, `leviathan-ffi`, `leviathan-bridge`
 - **License:** MIT (copyright 2026 666-Quant; see `LICENSE` and `THIRD_PARTY_NOTICES.md`)
-- **Version:** `0.1.0`
+- **Version:** `0.2.0`
 
 ## Features
 
-| Area | v0.1.0 status |
+| Area | v0.2.0 status |
 |---|---|
 | Language / packaging | 100% Rust workspace; single `leviathan` binary; optional C ABI cdylib (`leviathan_stage2`) |
 | Python | None (no Python files, PyO3, NumPy, pandas or Jupyter in this repo) |
@@ -150,10 +150,14 @@ optional real-data MESZ24 bar + tick parity tests (`LEVIATHAN_REAL_SCID`).
   20k-record tick oracle tests; synthetic tick golden fixture in CI). Continuous
   multi-contract stitching is not implemented.
 - L2 `l2` mode wires depth-VWAP market fills and optional liquidity/queue gates;
-  bracket stops still use bar OHLC high-first semantics and there is no real
-  `.depth` file validation yet (no synthetic depth is ever generated).
+  validated on real Binance SPOT BTCUSDT snapshots converted to `.depth`
+  (`docs/REAL_DATA_VALIDATION.md`); bracket stops still use bar OHLC high-first
+  semantics and CME-specific `.depth` files remain desk-data pending (no
+  synthetic depth is ever generated).
 - Options support real quote replay + IV/Greeks + American/Black-76 pricing;
-  no built-in option chain/trade adapter or exchange exercise/assignment engine.
+  validated on real Binance BTC options quotes + underlying bars
+  (`docs/REAL_DATA_VALIDATION.md`); no built-in option chain/trade adapter or
+  exchange exercise/assignment engine.
 - No live/paper trading, broker gateway, margin/borrow/financing, corporate
   actions, holiday calendar beyond US DST/17:00 roll. Full list:
   `docs/LIMITATIONS.md`.

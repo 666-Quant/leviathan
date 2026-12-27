@@ -1,0 +1,50 @@
+{
+  "spec_version": 1,
+  "id": "btcusdt-real-l2",
+  "symbols": [
+    "BTCUSDT"
+  ],
+  "timeframe": "1s",
+  "features": [
+    "obi",
+    "depth_imbalance",
+    "ofi",
+    "microprice_dev"
+  ],
+  "rules": {
+    "long_entry": "obi > 0 and bar_index % 4 == 0",
+    "short_entry": "obi < 0 and bar_index % 4 == 1",
+    "long_exit": "bar_index % 4 == 2",
+    "short_exit": "bar_index % 4 == 3"
+  },
+  "costs": {
+    "fee_per_side_usd": 0.0001,
+    "slippage_ticks": 1
+  },
+  "risk": {
+    "stop_ticks": 1000,
+    "target_ticks": 2000,
+    "sizing": {
+      "mode": "fixed_contracts",
+      "contracts": 100,
+      "max_contracts": 100
+    }
+  },
+  "execution": {
+    "mode": "l2",
+    "latency_ms": 2.0
+  },
+  "backtest": {
+    "init_cash": 100000.0,
+    "full_sample": true
+  },
+  "instruments": {
+    "BTCUSDT": {
+      "tick_size": 0.01,
+      "tick_value": 0.01,
+      "multiplier": 1.0,
+      "price_precision": 2,
+      "fee_per_side_usd": 0.0001
+    }
+  }
+}

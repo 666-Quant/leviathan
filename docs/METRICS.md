@@ -91,15 +91,18 @@ volatility or < 3 observations => `null`. Golden test:
 
 ## PBO / CSCV
 
-`leviathan run --pbo-matrix matrix.json` with
+`leviathan run --pbo-matrix matrix.json` (or automatically from
+`validation.walk_forward.param_grid` when `--pbo-matrix` is omitted: every grid
+config is run over the full sample and its daily returns form the T x N matrix;
+`pbo.source = "walk_forward_param_grid"`) with
 `validation.pbo = {max_combos, seed}`: matrix is T observations x N strategies
 (rows equal length, finite). CSCV splits T into S even blocks (prefer 8; largest
 even <= min(8, T)), enumerates/samples up to `max_combos` balanced in-sample
 block sets (S/2 blocks), selects best IS strategy by total return, ranks its
 OOS total return among strategies; `pbo = fraction(rank/N <= 0.5)`. Reports
 `pbo`, `n_strategies`, `n_observations`, `n_blocks`, `n_combinations`,
-`max_combos`. Without `--pbo-matrix`, `pbo` is `null` and a Gate B `max_pbo`
-check fails.
+`max_combos`. Without `--pbo-matrix` and without a non-empty `walk_forward.param_grid`,
+`pbo` is `null` and a Gate B `max_pbo` check fails.
 
 ## Timings
 

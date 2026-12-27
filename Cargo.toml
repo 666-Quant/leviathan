@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["666-Quant"]
@@ -29,10 +29,10 @@ arrow-schema = "60.2"
 parquet = { version = "60.2", default-features = false, features = ["arrow", "snap", "zstd"] }
 rayon = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-leviathan-core = { version = "0.1.0", path = "crates/leviathan-core" }
-leviathan-data = { version = "0.1.0", path = "crates/leviathan-data" }
-leviathan-strategy = { version = "0.1.0", path = "crates/leviathan-strategy" }
-leviathan-metrics = { version = "0.1.0", path = "crates/leviathan-metrics" }
+leviathan-core = { version = "0.2.0", path = "crates/leviathan-core" }
+leviathan-data = { version = "0.2.0", path = "crates/leviathan-data" }
+leviathan-strategy = { version = "0.2.0", path = "crates/leviathan-strategy" }
+leviathan-metrics = { version = "0.2.0", path = "crates/leviathan-metrics" }
 
 [profile.release]
 opt-level = 3

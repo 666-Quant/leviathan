@@ -37,8 +37,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Build release binary
-        run: cargo build --release --locked --bin leviathan --target ${{ matrix.target }}
+      - name: Build release binary and shared libraries
+        run: |
+          cargo build --release --locked --bin leviathan --target ${{ matrix.target }}
+          cargo build --release --locked -p leviathan-bridge --lib --target ${{ matrix.target }}
+          cargo build --release --locked -p leviathan-ffi --lib --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -46,6 +49,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp target/${{ matrix.target }}/release/leviathan dist/leviathan
+          cp target/${{ matrix.target }}/release/libleviathan_bridge.* dist/
+          cp target/${{ matrix.target }}/release/libleviathan_stage2.* dist/
           cp LICENSE README.md THIRD_PARTY_NOTICES.md dist/
           tar -C dist -czf ${{ matrix.archive }} .
           sha256sum ${{ matrix.archive }} > ${{ matrix.archive }}.sha256
@@ -55,6 +60,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/${{ matrix.target }}/release/leviathan.exe dist/leviathan.exe
+          Copy-Item target/${{ matrix.target }}/release/leviathan_bridge.dll dist/leviathan_bridge.dll
+          Copy-Item target/${{ matrix.target }}/release/leviathan_stage2.dll dist/leviathan_stage2.dll
           Copy-Item LICENSE,README.md,THIRD_PARTY_NOTICES.md dist/
           Compress-Archive -Path dist/* -DestinationPath ${{ matrix.archive }}
           Get-FileHash ${{ matrix.archive }} -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ${{ matrix.archive }}" } | Out-File -Encoding ascii ${{ matrix.archive }}.sha256

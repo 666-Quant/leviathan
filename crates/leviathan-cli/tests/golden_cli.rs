@@ -678,5 +678,190 @@ fn walk_forward_param_grid_selects_per_fold_and_reports_params() {
         assert!(f["test_bars"].as_u64().unwrap() > 0);
     }
     assert!(wf["combined_oos_metrics"]["trades"].as_u64().is_some());
+    let pbo = &result["pbo"];
+    assert_eq!(pbo["source"], "walk_forward_param_grid");
+    assert_eq!(pbo["n_grid_configs"], 2);
+    assert_eq!(pbo["n_strategies"], 2);
+    assert!(pbo["pbo"].is_number());
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn real_binance_l2_depth_validation_when_env_set() {
+    let Ok(depth) = std::env::var("LEVIATHAN_REAL_L2_DEPTH") else {
+        eprintln!("LEVIATHAN_REAL_L2_DEPTH not set; skipping optional real L2 validation test");
+        return;
+    };
+    let Ok(bars) = std::env::var("LEVIATHAN_REAL_L2_BARS") else {
+        eprintln!("LEVIATHAN_REAL_L2_BARS not set; skipping optional real L2 validation test");
+        return;
+    };
+    let root = repo_root();
+    let spec = root.join("tests/real_data/btcusdt_l2_spec.json");
+    let expected: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("tests/real_data/btcusdt_l2_expected.json")).unwrap(),
+    )
+    .unwrap();
+    let inspected = Command::new(bin())
+        .args(["inspect", "--data", &depth, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(inspected.status.code(), Some(0));
+    let inspect_json: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(inspect_json["format"], "depth");
+    assert_eq!(
+        inspect_json["count"].as_u64().unwrap(),
+        expected["depth_records"].as_u64().unwrap()
+    );
+    let out = tmp_dir("real-l2");
+    let status = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--data",
+            &bars,
+            "--depth",
+            &depth,
+            "--price-multiplier",
+            "0.01",
+            "--out",
+            out.to_str().unwrap(),
+            "--no-cache",
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(out.join("result.json")).unwrap()).unwrap();
+    assert_eq!(result["execution"], "l2");
+    assert_eq!(result["n_trades"], expected["expected"]["n_trades"]);
+    assert_eq!(result["verdict"], expected["expected"]["verdict"]);
+    assert!(
+        (result["equity_end"].as_f64().unwrap()
+            - expected["expected"]["equity_end"].as_f64().unwrap())
+        .abs()
+            < 1e-6
+    );
+    let out2 = tmp_dir("real-l2-liq");
+    let status2 = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--data",
+            &bars,
+            "--depth",
+            &depth,
+            "--price-multiplier",
+            "0.01",
+            "--liquidity-consumption",
+            "--queue-position",
+            "--out",
+            out2.to_str().unwrap(),
+            "--no-cache",
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status2.code(), Some(0));
+    let result2: Value =
+        serde_json::from_str(&fs::read_to_string(out2.join("result.json")).unwrap()).unwrap();
+    let exp2 = &expected["expected"]["liquidity_consumption_queue_position"];
+    assert_eq!(result2["n_trades"], exp2["n_trades"]);
+    assert!(
+        (result2["equity_end"].as_f64().unwrap() - exp2["equity_end"].as_f64().unwrap()).abs()
+            < 1e-6
+    );
+    let _ = fs::remove_dir_all(&out);
+    let _ = fs::remove_dir_all(&out2);
+}
+
+#[test]
+fn real_binance_options_validation_when_env_set() {
+    let Ok(options) = std::env::var("LEVIATHAN_REAL_OPTIONS_JSON") else {
+        eprintln!("LEVIATHAN_REAL_OPTIONS_JSON not set; skipping optional real options test");
+        return;
+    };
+    let Ok(bars) = std::env::var("LEVIATHAN_REAL_OPTIONS_BARS") else {
+        eprintln!("LEVIATHAN_REAL_OPTIONS_BARS not set; skipping optional real options test");
+        return;
+    };
+    let root = repo_root();
+    let spec = root.join("tests/real_data/btcusdt_options_spec.json");
+    let expected: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("tests/real_data/btcusdt_options_expected.json")).unwrap(),
+    )
+    .unwrap();
+    let out = tmp_dir("real-options");
+    let status = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--data",
+            &bars,
+            "--options",
+            &options,
+            "--out",
+            out.to_str().unwrap(),
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(out.join("result.json")).unwrap()).unwrap();
+    let exp = &expected["expected"];
+    assert_eq!(result["quotes_mode"], true);
+    assert_eq!(result["execution"], "options");
+    assert!(
+        (result["total_mid_pnl_usd"].as_f64().unwrap()
+            - exp["total_mid_pnl_usd"].as_f64().unwrap())
+        .abs()
+            < 1e-6
+    );
+    assert!(
+        (result["settlement_underlying_price"].as_f64().unwrap()
+            - exp["settlement_underlying_price"].as_f64().unwrap())
+        .abs()
+            < 1e-6
+    );
+    let positions = result["positions"].as_array().unwrap();
+    assert_eq!(
+        positions.len(),
+        expected["positions"].as_array().unwrap().len()
+    );
+    let cmp = expected["comparison_vs_binance_mark"].as_object().unwrap();
+    for p in positions {
+        let sym = p["symbol"].as_str().unwrap();
+        let rep = &p["quote_replay"];
+        assert_eq!(rep["quotes"], expected["quotes_per_position"]);
+        let iv = rep["implied_vol"].as_f64().unwrap();
+        assert!(iv > 0.3 && iv < 0.9, "{sym}: implied_vol {iv}");
+        let mid = rep["last_mid"].as_f64().unwrap();
+        let model = rep["model_price"].as_f64().unwrap();
+        assert!((model - mid).abs() < 1e-3, "{sym}: model mid error");
+        let c = &cmp[sym];
+        let delta = rep["greeks"]["delta"].as_f64().unwrap();
+        let mark_delta = c["binance_mark_delta"].as_f64().unwrap();
+        assert!(
+            (delta - mark_delta).abs() < 0.02,
+            "{sym}: delta {delta} vs Binance mark {mark_delta}"
+        );
+        let gamma = rep["greeks"]["gamma"].as_f64().unwrap();
+        let mark_gamma = c["binance_mark_gamma"].as_f64().unwrap();
+        assert!(
+            (gamma - mark_gamma).abs() / mark_gamma < 0.05,
+            "{sym}: gamma mismatch"
+        );
+        let vega = rep["greeks"]["vega"].as_f64().unwrap();
+        let mark_vega = c["binance_mark_vega_per_1pct_vol"].as_f64().unwrap() * 100.0;
+        assert!(
+            (vega - mark_vega).abs() / mark_vega < 0.05,
+            "{sym}: vega mismatch"
+        );
+    }
     let _ = fs::remove_dir_all(&out);
 }

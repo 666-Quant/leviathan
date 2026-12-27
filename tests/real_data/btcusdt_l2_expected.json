@@ -1,0 +1,28 @@
+{
+  "description": "Real L2 validation fixture: Binance SPOT BTCUSDT live depth snapshots + 1s klines sampled 2026-12-27",
+  "source": {
+    "depth": "Binance SPOT GET /api/v3/depth?symbol=BTCUSDT&limit=100 (live poll, 216 snapshots, 2026-12-27 18:09:31-18:10:46 UTC)",
+    "bars": "Binance SPOT GET /api/v3/klines?symbol=BTCUSDT&interval=1s (real trades OHLCV)",
+    "raw_snapshots_sha256": "56f044d88299bfe1e5099c50ca6fc602efd425f7a281a431e4287ccae5b8109a",
+    "raw_klines_sha256": "3d0fddc8cd798fe465eea44ac7c7680971809310e6cc8d3357629d624d89722c",
+    "depth_sha256": "17bdf6410b8d28d69cf1ca06a7cbac4120bfbe831277b21e47a076b46f81eec6",
+    "bars_sha256": "d9feaf5a7adeb7384bc3e7fce654fb50b9ddf7a31d2d46cd92e2a36b65b3cdd9",
+    "conversion": "Sierra .depth records: 64-byte header + 24-byte records; each real snapshot -> clear(1)+top-20 add bid(2)/add ask(3); price_raw = price*100 with --price-multiplier 0.01; quantity = round(size*1e4) lots (u32)"
+  },
+  "snapshots": 216,
+  "bars": 81,
+  "bar_rows": 76,
+  "depth_records": 8856,
+  "expected": {
+    "execution": "l2",
+    "n_trades": 15,
+    "equity_end": 103027.71,
+    "net_pnl_usd": 3027.71,
+    "verdict": "PASS",
+    "liquidity_consumption_queue_position": {
+      "n_trades": 15,
+      "equity_end": 103565.7,
+      "verdict": "PASS"
+    }
+  }
+}

@@ -21,14 +21,21 @@
 - L2 `.depth` replay produces real book features, per-bar top-10 book snapshots,
   and wires **depth-VWAP market fills** into the execution engine; optional
   `--liquidity-consumption` requires full displayed depth and `--queue-position`
-  applies a snapshot-level liquidity gate to bracket target exits. Depth-VWAP
-  and snapshot primitives are unit tested; no real `.depth` file was available
-  for a real-data L2 backtest.
+  applies a snapshot-level liquidity gate to bracket target exits. Validated on
+  real Binance SPOT BTCUSDT 100-level snapshots converted to Sierra `.depth`
+  (216 snapshots, 76 1s bars, 8,856 records; 15 trades, PASS) — see
+  `docs/REAL_DATA_VALIDATION.md`.
 - Options: metadata, Black-Scholes European price/Greeks, Black-76 futures-style
   options, American CRR binomial price, implied-volatility solver, expiry
   settlement and **real option quote replay** (`quotes` + `pricing` in the
-  options JSON) with IV/Greeks/mid-PnL output.
-- Fuzz targets in `fuzz/` for `.scid`, `.depth` and rule parsing.
+  options JSON) with IV/Greeks/mid-PnL output. Validated on real Binance
+  BTC options bid/ask quotes + underlying bars (4 contracts, 10 quotes each;
+  IV within exchange bid/ask IV, delta error <= 0.0003 vs Binance mark).
+- Fuzz targets in `fuzz/` for `.scid`, `.depth` and rule parsing, with a
+  nightly fuzz-smoke CI job (`scid_parse`, `depth_parse`, `rule_parse`).
+- Automatic PBO matrix from `validation.walk_forward.param_grid` when
+  `--pbo-matrix` is not supplied (full-sample daily returns per grid config).
+- Coverage gate: CI fails below 70% line coverage (measured ~76% at 2026-12-27).
 
 ## Known limits
 
@@ -48,8 +55,11 @@
 - OOS cut uses floor of in-sample days with `oos_fraction` clamp [0.05, 0.5];
   exact day-boundary selection may differ by one day from the old Python worker
   in edge cases.
-- PBO requires an explicit returns matrix JSON via `--pbo-matrix`; automatic
-  matrix generation from a stage-1 parameter sweep is desk-side work.
+- PBO accepts an explicit returns matrix JSON via `--pbo-matrix`; without it,
+  when `walk_forward.param_grid` is configured, Leviathan automatically builds
+  the matrix from full-sample daily returns of every grid config. Stage-1
+  parameter sweeps that are not expressed as `param_grid` still need an
+  explicit matrix from the desk.
 - Monte Carlo uses the same circular block-bootstrap statistical method but a
   deterministic SplitMix64 PRNG (Rust), not NumPy PCG64; paths are not expected
   to be byte-identical across implementations, only deterministic per seed.
@@ -66,9 +76,10 @@
 - Bracket stop/target trigger ordering still uses bar OHLC high-first semantics;
   intrabar depth path replay for bracket triggers and depth-VWAP stop fills is
   not implemented.
-- No real `.depth` file was available in the research workspace; real-data L2
-  backtests are unvalidated. No synthetic depth is generated; missing `.depth`
-  fails closed.
+- Real-data L2 validation was done on Binance SPOT crypto snapshots converted
+  to `.depth`, not on a native CME futures `.depth` file; CME-specific L2
+  validation remains pending desk data. No synthetic depth is generated;
+  missing `.depth` fails closed.
 
 ### Options
 
@@ -79,9 +90,11 @@
   based on the underlying close. American prices use a CRR tree; Greeks for
   American positions are European Black-Scholes Greeks at the implied vol (not
   tree finite-difference Greeks).
-- Real option data was not available; option quote/IV/Greeks tests use synthetic
-  test fixtures only. Greeks are not fabricated in the CLI when inputs are
-  missing.
+- Real-data option validation was done on Binance BTC options quotes + SPOT
+  underlying bars (European cash-settled crypto options); CME futures options
+  and American exercise/assignment remain desk-data pending. Greeks are not
+  fabricated in the CLI when inputs are missing. Theta is annualized
+  Black-Scholes theta (Binance mark reports per-day theta).
 
 ### Data / accounting
 
@@ -113,13 +126,13 @@
 - Raw `.scid`/`.depth` files are not committed to this public repo;
   `tests/real_data/` contains only oracle summaries/specs. Tests activate with
   `LEVIATHAN_REAL_SCID`.
-- The latest GitHub release is `v0.1.0` (older than the post-release commits
-  adding `leviathan-bridge`, parity fixes and real dual-run); a new release tag
-  (`v0.2.0`) and crates.io publication are pending. Release assets currently
-  package the `leviathan` binary only, not `libleviathan_bridge`.
-- Fuzz targets are provided but not run in regular CI (run manually/nightly).
-- Coverage is measured and uploaded as a CI artifact, but no hard fail-under
-  threshold is enforced yet.
+- Release `v0.2.0` packages the `leviathan` binary plus the
+  `libleviathan_bridge` and `libleviathan_stage2` shared libraries; crates.io
+  publication is still pending (manual token/owner step).
+- Fuzz targets run as a bounded nightly-fuzzer smoke job in CI (200 runs per
+  target); deeper multi-hour fuzzing remains manual.
+- Coverage is measured/uploaded as a CI artifact with a 70% line fail-under
+  gate; branch coverage is not gated.
 - `chrono` (transitive via Arrow/Parquet) has an upstream unmaintained advisory
   ignored in `deny.toml` with a documented reason; revisit when upgrading Arrow.
 

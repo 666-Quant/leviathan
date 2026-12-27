@@ -1,0 +1,27 @@
+{
+  "spec_version": 1,
+  "id": "btcusdt-real-options",
+  "symbols": [
+    "BTCUSDT"
+  ],
+  "timeframe": "1s",
+  "rules": {
+    "long_entry": "close > 0"
+  },
+  "execution": {
+    "mode": "options"
+  },
+  "backtest": {
+    "init_cash": 100000.0,
+    "full_sample": true
+  },
+  "instruments": {
+    "BTCUSDT": {
+      "tick_size": 0.01,
+      "tick_value": 0.01,
+      "multiplier": 1.0,
+      "price_precision": 2,
+      "fee_per_side_usd": 0.0
+    }
+  }
+}

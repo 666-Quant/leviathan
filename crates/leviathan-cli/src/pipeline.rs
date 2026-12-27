@@ -985,6 +985,151 @@ struct FoldEval {
     selected_params: Option<BTreeMap<String, f64>>,
 }
 
+type GridConfig = (BTreeMap<String, f64>, Vec<Masks>);
+
+fn expand_param_grid(
+    spec: &StrategySpec,
+    rules: &CompiledRules,
+    tables: &FeatureTables,
+) -> Result<Vec<GridConfig>, String> {
+    let Some(wf) = &spec.validation.walk_forward else {
+        return Ok(Vec::new());
+    };
+    let Some(grid) = wf.param_grid.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if grid.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys: Vec<&String> = grid.keys().collect();
+    let mut combos: Vec<Vec<Value>> = vec![Vec::new()];
+    for key in &keys {
+        let vals = &grid[*key];
+        let mut next = Vec::new();
+        for base in &combos {
+            for v in vals {
+                let mut c = base.clone();
+                c.push(v.clone());
+                next.push(c);
+            }
+        }
+        combos = next;
+        if combos.len() > 5000 {
+            return Err("walk_forward param_grid expands to more than 5000 configs".into());
+        }
+    }
+    let base_params = spec.numeric_params();
+    let mut out = Vec::with_capacity(combos.len());
+    for combo in combos {
+        let mut params = base_params.clone();
+        for (key, val) in keys.iter().zip(combo.iter()) {
+            let x = match val {
+                Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                Value::Bool(b) => {
+                    if *b {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                Value::String(sv) => sv.parse::<f64>().unwrap_or(0.0),
+                _ => 0.0,
+            };
+            params.insert((*key).clone(), x);
+        }
+        let m = masks_with_params(rules, tables, &params)?;
+        out.push((params, m));
+    }
+    Ok(out)
+}
+
+/// Automatic PBO matrix from `validation.walk_forward.param_grid`: run every
+/// grid config over the full data slice and collect daily returns
+/// (`observations x configs`) for `pbo_cscv`.
+#[allow(clippy::too_many_arguments)]
+fn compute_grid_pbo(
+    spec: &StrategySpec,
+    args: &RunArgs,
+    rules: &CompiledRules,
+    tables: &FeatureTables,
+    data: &LoadedData,
+    instruments: &[Instrument],
+    stop: Option<f64>,
+    target: Option<f64>,
+    fee_multiplier: f64,
+    slippage_ticks: i64,
+    mode: ExecutionMode,
+    l2_snapshots: Option<&[L2BarSnapshot]>,
+) -> Result<Option<(Value, Option<f64>)>, String> {
+    let Some(wf) = &spec.validation.walk_forward else {
+        return Ok(None);
+    };
+    let has_grid = wf
+        .param_grid
+        .as_ref()
+        .map(|g| !g.is_empty())
+        .unwrap_or(false);
+    if !has_grid {
+        return Ok(None);
+    }
+    let grid_configs = expand_param_grid(spec, rules, tables)?;
+    if grid_configs.len() < 2 {
+        return Err(
+            "PBO auto: walk_forward.param_grid must expand to at least 2 configs".to_string(),
+        );
+    }
+    let cfg = build_engine_config(
+        spec,
+        stop,
+        target,
+        fee_multiplier,
+        slippage_ticks,
+        mode,
+        false,
+    )?;
+    let n = data.ts.len();
+    let mut returns_by_config: Vec<Vec<f64>> = Vec::with_capacity(grid_configs.len());
+    for (_params, gm) in &grid_configs {
+        let out = run_bar_slice(
+            &data.bars,
+            gm,
+            instruments,
+            &cfg,
+            0,
+            n,
+            l2_snapshots,
+            args.liquidity_consumption,
+            args.queue_position,
+        )?;
+        let bundle = compute_bundle(&out, &data.ts, spec, true);
+        returns_by_config.push(bundle.daily);
+    }
+    let n_days = returns_by_config.iter().map(|v| v.len()).min().unwrap_or(0);
+    if n_days < 2 {
+        return Err(format!(
+            "PBO auto: at least 2 daily observations required, got {n_days}"
+        ));
+    }
+    let n_configs = grid_configs.len();
+    let mut matrix = vec![vec![0.0f64; n_configs]; n_days];
+    for (c, daily) in returns_by_config.iter().enumerate() {
+        for (t, row) in matrix.iter_mut().enumerate() {
+            row[c] = daily[t];
+        }
+    }
+    let pbo_cfg = spec.validation.pbo.clone();
+    let max_combos = pbo_cfg.as_ref().map(|p| p.max_combos).unwrap_or(1000);
+    let seed = pbo_cfg.as_ref().map(|p| p.seed).unwrap_or(42);
+    let res = pbo_cscv(&matrix, max_combos, seed)?;
+    let pbo_val = Some(res.pbo);
+    let mut value = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("source".into(), json!("walk_forward_param_grid"));
+        obj.insert("n_grid_configs".into(), json!(n_configs));
+    }
+    Ok(Some((value, pbo_val)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_walk_forward(
     spec: &StrategySpec,
@@ -1016,53 +1161,16 @@ fn execute_walk_forward(
             "note": "insufficient days for walk-forward folds",
         })));
     }
-    let mut grid_configs: Vec<(BTreeMap<String, f64>, Vec<Masks>)> = Vec::new();
     let using_grid = wf
         .param_grid
         .as_ref()
         .map(|g| !g.is_empty())
         .unwrap_or(false);
-    if using_grid {
-        let grid = wf.param_grid.as_ref().unwrap();
-        let keys: Vec<&String> = grid.keys().collect();
-        let mut combos: Vec<Vec<Value>> = vec![Vec::new()];
-        for key in &keys {
-            let vals = &grid[*key];
-            let mut next = Vec::new();
-            for base in &combos {
-                for v in vals {
-                    let mut c = base.clone();
-                    c.push(v.clone());
-                    next.push(c);
-                }
-            }
-            combos = next;
-            if combos.len() > 5000 {
-                return Err("walk_forward param_grid expands to more than 5000 configs".into());
-            }
-        }
-        let base_params = spec.numeric_params();
-        for combo in combos {
-            let mut params = base_params.clone();
-            for (key, val) in keys.iter().zip(combo.iter()) {
-                let x = match val {
-                    Value::Number(n) => n.as_f64().unwrap_or(0.0),
-                    Value::Bool(b) => {
-                        if *b {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    Value::String(sv) => sv.parse::<f64>().unwrap_or(0.0),
-                    _ => 0.0,
-                };
-                params.insert((*key).clone(), x);
-            }
-            let m = masks_with_params(rules, tables, &params)?;
-            grid_configs.push((params, m));
-        }
-    }
+    let grid_configs: Vec<GridConfig> = if using_grid {
+        expand_param_grid(spec, rules, tables)?
+    } else {
+        Vec::new()
+    };
     let objective = spec
         .validation
         .objective
@@ -1473,6 +1581,32 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
         let res = pbo_cscv(&matrix, max_combos, seed).map_err(|e| (3, e))?;
         pbo_val = Some(res.pbo);
         pbo_json = json!(res);
+    } else if mode != ExecutionMode::Tick {
+        match compute_grid_pbo(
+            &spec,
+            args,
+            &rules,
+            &feature_tables,
+            &loaded,
+            &instruments,
+            stop,
+            target,
+            1.0,
+            base_slip,
+            mode,
+            l2_snapshots.as_deref(),
+        ) {
+            Ok(Some((value, val))) => {
+                pbo_json = value;
+                pbo_val = val;
+                log.log(
+                    "pbo",
+                    "computed from walk_forward.param_grid (automatic matrix)",
+                );
+            }
+            Ok(None) => {}
+            Err(e) => return Err((4, format!("PBO auto: {e}"))),
+        }
     }
     // Gates
     let gate_a = evaluate_gate(

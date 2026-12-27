@@ -1,8 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] — 2026-12-27
 
 ### Added / fixed
+
+- Real-data validation for L2 `.depth` and options quote replay using public
+  Binance market data (L2: 216 real BTCUSDT snapshots / 76 1s bars / 8,856
+  depth records → 15 trades, PASS; options: 4 real BTC option contracts × 10
+  bid/ask quotes, IV within exchange bid/ask IV, delta error <= 0.0003 vs
+  Binance mark). See `docs/REAL_DATA_VALIDATION.md`; optional env-gated CLI
+  tests and derived fixtures under `tests/real_data/`.
+- Automatic PBO/CSCV matrix from `walk_forward.param_grid` when `--pbo-matrix`
+  is not supplied (full-sample daily returns per grid config; result reports
+  `source = walk_forward_param_grid`).
+- CI: nightly fuzz-smoke job for `.scid`/`.depth`/rule parser targets; coverage
+  line gate (`--fail-under-lines 70`).
 
 - New `leviathan-bridge` crate: safe `run_stage2` Rust API plus legacy-compatible
   Stage 2 C ABI (`stage2_run`, `stage2_free_trades`, `stage2_trade_size`,

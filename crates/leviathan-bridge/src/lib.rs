@@ -378,7 +378,7 @@ pub extern "C" fn stage2_trade_size() -> usize {
 
 #[no_mangle]
 pub extern "C" fn stage2_version() -> *const c_char {
-    static V: &[u8] = b"leviathan-bridge 0.1.0 (leviathan-core)\0";
+    static V: &[u8] = b"leviathan-bridge 0.2.0 (leviathan-core)\0";
     V.as_ptr() as *const c_char
 }
 
