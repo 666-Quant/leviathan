@@ -18,11 +18,11 @@ Flags:
 | `--data <path>` | `.scid` or `.parquet`; repeat once per symbol for multi-symbol specs (required) |
 | `--out <dir>` | write `result.json`, `equity.parquet`, `trades.parquet`, `log.txt` |
 | `--depth <path>` | real `.depth` file required for `execution.mode=l2` |
-| `--options <path>` | options positions JSON required for `execution.mode=options` |
+| `--options <path>` | options positions JSON required for `execution.mode=options`; optional `quotes` + `pricing` enable real quote replay / IV / Greeks |
 | `--pbo-matrix <path>` | JSON 2D returns matrix or `{"returns": [[...], ...]}` for PBO/CSCV |
 | `--price-multiplier <f64>` | L2 raw price multiplier (default 1.0) |
-| `--queue-position` | L2 queue-position opt-in flag (reserved; see LIMITATIONS) |
-| `--liquidity-consumption` | L2 liquidity-consumption opt-in flag (reserved) |
+| `--queue-position` | L2 snapshot-level liquidity gate on bracket target exits |
+| `--liquidity-consumption` | L2 market orders require full displayed depth (reject otherwise) |
 | `--no-cache` | disable disposable L1 bar cache |
 | `--threads <n>` | Rayon threads for independent walk-forward folds (default 1) |
 | `--fail-fast` | skip validation extras after a failed gate and exit 2 |
@@ -50,8 +50,10 @@ leviathan bench --scid /path/MESZ24-CME.scid [--bars 4000000] [--start 0] [--jso
   (`close > prev` & `idx % 17 == 0`, etc.); MES instrument metadata; fixed
   contracts; stop 16 ticks / target 32 ticks; fee 0.94 USD/side; slippage 1 tick;
   latency 2 ms.
-- Outputs one JSON line: `bars`, `trades`, `equity_end`, `equity_sha256`,
-  `timings_ms` (`load`, `signals`, `simulate`, `total`), `peak_rss_mb`.
+- Outputs one JSON line: `bars`, `trades`, `equity_end`, `equity_sha256`
+  (bar mode), `timings_ms` (`load`, `signals`, `simulate`, `total`),
+  `peak_rss_mb`. `--mode tick` runs the tick engine on the real `.scid` record
+  stream over legacy-compatible aggregated bars and reports `ticks`.
 
 ### `leviathan inspect`
 

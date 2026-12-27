@@ -146,13 +146,22 @@ Float64, `exit_price` Float64, `qty` Float64, `fees` Float64, `pnl` Float64,
       "contract": {
         "symbol": "MNQ_C_105", "underlying": "MNQ", "strike": 105.0,
         "expiry_ns": 1700000000000000000, "right": "call", "multiplier": 2.0,
-        "exercise_style": "european", "settlement_type": "cash"
+        "exercise_style": "european", "settlement_type": "cash",
+        "futures_style": false
       },
       "qty": 2.0, "avg_price": 1.25
     }
+  ],
+  "pricing": {"rate": 0.04, "dividend_yield": 0.0, "use_american": false},
+  "quotes": [
+    {"ts_ns": 1700000000500000000, "symbol": "MNQ_C_105", "bid": 4.6, "ask": 4.8, "underlying_price": 102.0}
   ]
 }
 ```
+
+`quotes` and `pricing` are optional; when present, each position's real quotes
+are replayed, mid-PnL/IV/model price/Greeks are reported, and missing quotes for
+a position fail closed. `futures_style: true` selects Black-76 pricing.
 
 Used by `leviathan run` with `execution.mode = "options"` and `--options <file>`;
 settlement underlying price is the last real close of `--data`.

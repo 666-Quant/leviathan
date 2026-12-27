@@ -28,11 +28,11 @@ PBO/CSCV.
 | Python | None (no Python files, PyO3, NumPy, pandas or Jupyter in this repo) |
 | L1 bars | Sierra `.scid` (mmap / streaming) and Parquet feature bars; CME trading calendar (America/Chicago, 17:00 roll, DST) |
 | Bar execution | Stage 2 bit-exact single-symbol semantics; multi-symbol shared equity; `latency_ms` queue; brackets; stop rejection; synthetic end-of-data close |
-| Tick execution | `.scid` tick stream execution (bucket-aligned bars + real ticks); market/stop/limit semantics; delayed bracket rejection |
-| L2 | `.depth` reader + stateful top-N book replay; L2 features (`obi`, `depth_imbalance`, `ofi`, `spread_ticks`, `microprice_dev`, ...); depth-VWAP primitives; CLI `l2` mode uses L2 features with bar execution (see `docs/LIMITATIONS.md`) |
-| Options | Contract metadata, Black-Scholes price/Greeks, intrinsic/cash-settlement and position expiry PnL; `options` mode settles positions against real underlying close |
+| Tick execution | `.scid` tick stream execution (legacy-compatible bucket-aligned mid bars + real ticks); real `MESZ24` 20k-record parity vs `rust-ticks`: 3,705/3,705 trades + identical metrics; synthetic golden fixture |
+| L2 | `.depth` reader + stateful top-N book replay; L2 features + per-bar top-10 snapshots; depth-VWAP market fills wired in `l2` mode; `--liquidity-consumption` depth requirement; snapshot liquidity gate for `--queue-position` (see limitations) |
+| Options | Metadata, Black-Scholes/Black-76, American CRR price, implied vol, Greeks, expiry settlement; `options` mode supports real quote replay (`quotes` + `pricing`) with IV/Greeks/mid-PnL |
 | Strategy engine | Strict JSON spec v1; feature registry; rolling/session/day features; rule parser -> AST -> stack bytecode VM; `and/or/not`, chained comparisons, ternary, whitelisted functions |
-| Validation | Metrics, monthly returns, drawdown episodes, Gate A/B, walk-forward (rolling/anchored, parallel folds), stress, Monte Carlo circular block bootstrap, DSR, PBO/CSCV |
+| Validation | Metrics parity vs desk oracle (27 fields), drawdown episodes, Gate A/B, walk-forward + train-fold `param_grid` selection, stress, MC block bootstrap, DSR/PBO parity goldens, PBO/CSCV |
 | Outputs | `result.json`, `equity.parquet`, `trades.parquet`, `log.txt`; legacy-compatible `trades` array in `result.json` |
 | Quality | fmt, clippy `-D warnings`, unit/integration/golden/property tests, parser fail-closed tests, CI matrix, release workflow, `cargo-deny` config |
 
@@ -141,19 +141,18 @@ no brackets, fee/slippage, `risk_pct`, delayed stop rejection, bracket high/low
 equity, same-bar flip, end-of-data synthetic close, TP/SL tie, and multi-symbol.
 `crates/leviathan-cli/tests/golden_cli.rs` verifies rule-engine CLI output, exit
 codes, schemas, tick execution, L2 feature mode, options settlement and the
-optional real-data MESZ24 slice (`LEVIATHAN_REAL_SCID`).
+optional real-data MESZ24 bar + tick parity tests (`LEVIATHAN_REAL_SCID`).
 
 ## Scope / limitations (short)
 
-- Bar/tick execution is validated to be Stage 2 parity; real-data tick parity
-  against the legacy tick worker is not yet wired into CI.
-- L2 `.depth` replay produces real book features and exposes depth-VWAP
-  primitives, but CLI `l2` mode currently fills orders with the bar engine (no
-  intrabar depth-VWAP fill wiring or queue/liquidity-consumption simulation yet).
-  Queue/liquidity flags are accepted but not simulated; no synthetic depth is
-  ever generated.
-- Options mode covers metadata/Greeks/expiry settlement; there is no option
-  quote/trade chain replay yet (no real option data was available).
+- Bar and tick execution are Stage 2 parity validated (real MESZ24 20k bar and
+  20k-record tick oracle tests; synthetic tick golden fixture in CI). Continuous
+  multi-contract stitching is not implemented.
+- L2 `l2` mode wires depth-VWAP market fills and optional liquidity/queue gates;
+  bracket stops still use bar OHLC high-first semantics and there is no real
+  `.depth` file validation yet (no synthetic depth is ever generated).
+- Options support real quote replay + IV/Greeks + American/Black-76 pricing;
+  no built-in option chain/trade adapter or exchange exercise/assignment engine.
 - No live/paper trading, broker gateway, margin/borrow/financing, corporate
   actions, holiday calendar beyond US DST/17:00 roll. Full list:
   `docs/LIMITATIONS.md`.

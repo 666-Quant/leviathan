@@ -1,0 +1,34 @@
+[package]
+name = "leviathan-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+leviathan-core = { path = "../crates/leviathan-core" }
+leviathan-data = { path = "../crates/leviathan-data" }
+leviathan-strategy = { path = "../crates/leviathan-strategy" }
+
+[[bin]]
+name = "scid_parse"
+path = "fuzz_targets/scid_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "depth_parse"
+path = "fuzz_targets/depth_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "rule_parse"
+path = "fuzz_targets/rule_parse.rs"
+test = false
+doc = false
+
+[workspace]

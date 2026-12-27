@@ -47,15 +47,19 @@ metric fails. Overall `verdict = PASS` iff Gate A and Gate B both pass.
 
 ## Walk-forward
 
-`validation.walk_forward = {windows, anchored, min_train_frac}`:
+`validation.walk_forward = {windows, anchored, min_train_frac, param_grid?}`:
 
 - Splits CME trading days: `min_train = ceil(n_days * min_train_frac clamp
   [0.05,0.95])`; remaining days split into `windows` contiguous test folds.
 - Rolling folds keep the preceding `min_train` window; anchored folds always
   start at day 0.
-- Each fold re-runs the engine on train and test bar slices with the same
-  fixed strategy params (no parameter selection; `selection_source =
-  "fixed_params"`), reporting train/test metrics, bar ranges, day ranges.
+- Without `param_grid`, each fold re-runs the engine on train and test bar
+  slices with fixed strategy params (`selection_source = "fixed_params"`).
+  With `param_grid` (map param -> value list, <=5000 combos), each fold selects
+  the config maximizing `validation.objective` on the train slice (supported:
+  `net_sharpe`, `net_return_pct`, `profit_factor`, `calmar`, `expectancy_usd`,
+  `win_rate`; `max_drawdown_pct` is minimized), runs it on the test slice, and
+  reports `selected_params` per fold (`selection_source = "train_fold_grid"`).
 - Combined OOS metrics chain test-fold normalized equity curves and aggregate
   test trade PnLs.
 - Folds run in parallel with `--threads N`; output order is deterministic.
@@ -78,10 +82,12 @@ probability of negative return.
 
 `validation.dsr = {n_trials, sr_variance}` (or computed when Gate B sets
 `min_dsr` with defaults `n_trials=1`): Bailey/Lopez de Prado DSR from the daily
-return series using sample skewness and raw kurtosis, expected maximum Sharpe
-threshold from `n_trials` (Euler-Mascheroni approximation, inverse normal CDF
-via Acklam), and variance term `1 - skew*SR + (kurtosis-1)/4*SR^2`. Zero
-volatility or < 3 observations => `null`.
+return series, matched to the desk `validate.py` oracle: `SR = mean/std(ddof=1)`,
+sample skewness `m3/m2^1.5`, raw kurtosis `m4/m2^2`, expected maximum Sharpe
+threshold from `n_trials` / `sr_variance` (Euler-Mascheroni + Acklam inverse
+normal), and variance term `1 - skew*SR + (kurtosis-1)/4*SR^2`. Zero
+volatility or < 3 observations => `null`. Golden test:
+`tests/golden/validation_stats.json`.
 
 ## PBO / CSCV
 

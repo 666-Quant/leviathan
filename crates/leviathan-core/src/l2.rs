@@ -270,6 +270,121 @@ impl L2Book {
     }
 }
 
+/// Maximum programmable depth level count per bar snapshot.
+pub const L2_SNAPSHOT_LEVELS: usize = 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct L2Level {
+    pub price: f64,
+    pub qty: f64,
+}
+
+/// Per-bar top-N book snapshot used by the execution engine for depth-VWAP
+/// market fills and (optional) snapshot-level liquidity gating. Only real
+/// replayed book levels are stored; empty levels have qty=0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct L2BarSnapshot {
+    pub ts_ns: i64,
+    pub bids: [L2Level; L2_SNAPSHOT_LEVELS],
+    pub asks: [L2Level; L2_SNAPSHOT_LEVELS],
+    pub bid_len: u8,
+    pub ask_len: u8,
+}
+
+impl Default for L2BarSnapshot {
+    fn default() -> Self {
+        Self {
+            ts_ns: 0,
+            bids: [L2Level::default(); L2_SNAPSHOT_LEVELS],
+            asks: [L2Level::default(); L2_SNAPSHOT_LEVELS],
+            bid_len: 0,
+            ask_len: 0,
+        }
+    }
+}
+
+impl L2BarSnapshot {
+    pub fn from_book(book: &L2Book, ts_ns: i64) -> Self {
+        let mut snap = Self {
+            ts_ns,
+            ..Default::default()
+        };
+        let bids = book.bid_levels(L2_SNAPSHOT_LEVELS);
+        let asks = book.ask_levels(L2_SNAPSHOT_LEVELS);
+        snap.bid_len = bids.len().min(L2_SNAPSHOT_LEVELS) as u8;
+        snap.ask_len = asks.len().min(L2_SNAPSHOT_LEVELS) as u8;
+        for (i, l) in bids.iter().take(L2_SNAPSHOT_LEVELS).enumerate() {
+            snap.bids[i] = L2Level {
+                price: l.price,
+                qty: l.qty as f64,
+            };
+        }
+        for (i, l) in asks.iter().take(L2_SNAPSHOT_LEVELS).enumerate() {
+            snap.asks[i] = L2Level {
+                price: l.price,
+                qty: l.qty as f64,
+            };
+        }
+        snap
+    }
+
+    /// Depth-VWAP against the stored real levels (side > 0 buys asks, side < 0
+    /// sells bids). Returns `(vwap, filled_qty, worst_price)`. Unfilled remainder
+    /// is reported via `filled_qty < qty`; no synthetic liquidity is added.
+    pub fn depth_vwap(&self, side: i32, qty: f64) -> Option<(f64, f64, f64)> {
+        if qty <= 0.0 || !qty.is_finite() {
+            return None;
+        }
+        let levels: &[L2Level] = if side > 0 {
+            &self.asks[..self.ask_len as usize]
+        } else {
+            &self.bids[..self.bid_len as usize]
+        };
+        let mut remaining = qty;
+        let mut notional = 0.0;
+        let mut filled = 0.0;
+        let mut worst = 0.0;
+        for l in levels {
+            if remaining <= 0.0 {
+                break;
+            }
+            if l.qty <= 0.0 {
+                continue;
+            }
+            let take = remaining.min(l.qty);
+            notional += take * l.price;
+            filled += take;
+            remaining -= take;
+            worst = l.price;
+        }
+        if filled <= 0.0 {
+            return None;
+        }
+        Some((notional / filled, filled, worst))
+    }
+
+    /// Snapshot-level liquidity check for a limit/target exit: the exit side
+    /// must show at least `qty` at `price` or better (sell -> bids >= price,
+    /// buy -> asks <= price). Used when queue-position gating is enabled.
+    pub fn has_liquidity_at(&self, side: i32, price: f64, qty: f64) -> bool {
+        let mut avail = 0.0;
+        if side > 0 {
+            for l in &self.asks[..self.ask_len as usize] {
+                if l.price <= price + 1e-9 {
+                    avail += l.qty;
+                }
+            }
+        } else {
+            for l in &self.bids[..self.bid_len as usize] {
+                if l.price >= price - 1e-9 {
+                    avail += l.qty;
+                }
+            }
+        }
+        avail + 1e-9 >= qty
+    }
+}
+
 /// Streaming L2 feature state (top-of-book, spread, imbalance, OFI, microprice).
 #[derive(Clone, Debug, Default)]
 pub struct L2FeatureState {
@@ -449,6 +564,38 @@ mod tests {
         book.apply_scaled(&ev(7, 1, 0.0, 0), 1.0).unwrap();
         assert!(book.mid().is_none());
         assert!(book.apply_scaled(&ev(8, 9, 100.0, 1), 1.0).is_err());
+    }
+
+    #[test]
+    fn bar_snapshot_depth_vwap_and_liquidity_gate() {
+        let mut book = L2Book::new();
+        for e in [
+            ev(1, 2, 100.0, 4),
+            ev(2, 2, 99.75, 10),
+            ev(3, 3, 100.25, 3),
+            ev(4, 3, 100.5, 10),
+        ] {
+            book.apply_scaled(&e, 1.0).unwrap();
+        }
+        let snap = L2BarSnapshot::from_book(&book, 5);
+        assert_eq!(snap.bid_len, 2);
+        assert_eq!(snap.ask_len, 2);
+        let (vwap, filled, worst) = snap.depth_vwap(1, 5.0).unwrap();
+        assert_eq!(filled, 5.0);
+        assert_eq!(worst, 100.5);
+        assert!((vwap - (3.0 * 100.25 + 2.0 * 100.5) / 5.0).abs() < 1e-12);
+        // only 3 offered at 100.25; a 5-lot cannot fully fill
+        let (_, filled2, _) = snap.depth_vwap(1, 5.0).unwrap();
+        assert_eq!(filled2, 5.0);
+        let (_, small, _) = snap.depth_vwap(1, 2.0).unwrap();
+        assert_eq!(small, 2.0);
+        assert!(snap.has_liquidity_at(-1, 100.0, 4.0));
+        assert!(!snap.has_liquidity_at(-1, 100.0, 5.0));
+        assert!(snap.has_liquidity_at(1, 100.5, 13.0));
+        assert!(!snap.has_liquidity_at(1, 100.5, 14.0));
+        // reuse L2 execution helper
+        let (_, _, w) = execute_market_order(&book, -1, 6.0).unwrap();
+        assert_eq!(w, 99.75);
     }
 
     #[test]

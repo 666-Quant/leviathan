@@ -1,0 +1,17 @@
+{
+  "spec_version": 1,
+  "id": "tick-parity",
+  "symbols": ["MES"],
+  "timeframe": "1s",
+  "params": {},
+  "rules": {
+    "long_entry": "close > open",
+    "short_entry": "close < open",
+    "long_exit": "close < open",
+    "short_exit": "close > open"
+  },
+  "costs": {"fee_per_side_usd": 0.94, "slippage_ticks": 1},
+  "risk": {"stop_ticks": 16, "target_ticks": 32, "sizing": {"mode": "fixed_contracts", "contracts": 1, "max_contracts": 1}},
+  "execution": {"mode": "tick", "latency_ms": 2.0},
+  "backtest": {"init_cash": 100000.0, "full_sample": true}
+}

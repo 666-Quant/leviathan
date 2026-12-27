@@ -3,62 +3,85 @@
 ## Implemented and validated
 
 - Pure-Rust Stage 2 bar engine with **bit-exact single-symbol parity** against
-  oracle fixtures (latency 0/1500 ms, no brackets, fee/slippage, `risk_pct`,
-  delayed stop rejection, bracket high/low, same-bar flip, TP/SL tie, end-of-data
-  synthetic close) and real `MESZ24-CME.scid` 20k bars (274/274 trades + equity
+  oracle fixtures and real `MESZ24-CME.scid` 20k bars (274/274 trades + equity
   hash).
+- **Real tick parity** validated against the legacy `orderflow-rs` `rust-ticks`
+  kernel on real `MESZ24-CME.scid` first 20,000 records (13,240 one-second bars,
+  3,705/3,705 trades, identical metric dictionary and ending equity) plus a
+  portable synthetic `.scid` golden fixture (11 trades, 320 bars).
+- Metrics dictionary parity against the desk `metrics.py` / `validate.py` oracle:
+  all 27 metric fields match on bar and tick oracle runs; DSR and PBO/CSCV match
+  golden Python values; monthly returns/drawdown episodes are implemented.
+- `.scid` / `.depth` / Parquet parsers fail closed; CME calendar DST + 17:00 roll.
 - Multi-symbol deterministic shared-equity loop; golden multi-symbol fixture
   matches the legacy Rust Stage 2 oracle.
-- `.scid` / `.depth` / Parquet parsers fail closed; CME calendar DST + 17:00 roll.
-- Tick execution engine over real `.scid` records (bucket-aligned bars, latency,
-  brackets, stop rejection, end-of-data); tested on synthetic `.scid`; data
-  supports real `.scid` files.
-- Feature registry + rule DSL/bytecode; metrics; Gate A/B; walk-forward; stress;
-  Monte Carlo; DSR; PBO/CSCV.
-- L2 book replay + features + depth-VWAP primitives + CLI `l2` mode feature
-  replay; options metadata/Greeks/settlement + `options` mode settlement.
+- Feature registry + rule DSL/bytecode; Gate A/B; walk-forward (rolling/anchored,
+  optional train-fold parameter-grid selection via `walk_forward.param_grid`);
+  stress; Monte Carlo circular block bootstrap; DSR; PBO/CSCV (`--pbo-matrix`).
+- L2 `.depth` replay produces real book features, per-bar top-10 book snapshots,
+  and wires **depth-VWAP market fills** into the execution engine; optional
+  `--liquidity-consumption` requires full displayed depth and `--queue-position`
+  applies a snapshot-level liquidity gate to bracket target exits. Depth-VWAP
+  and snapshot primitives are unit tested; no real `.depth` file was available
+  for a real-data L2 backtest.
+- Options: metadata, Black-Scholes European price/Greeks, Black-76 futures-style
+  options, American CRR binomial price, implied-volatility solver, expiry
+  settlement and **real option quote replay** (`quotes` + `pricing` in the
+  options JSON) with IV/Greeks/mid-PnL output.
+- Fuzz targets in `fuzz/` for `.scid`, `.depth` and rule parsing.
 
-## Known limits (v0.1.0)
+## Known limits
 
 ### Execution / parity
 
-- Tick execution has not yet been dual-run trade-by-trade against the legacy
-  `orderflow-rs` tick worker on real `.scid` data; only unit/CLI tests and
-  synthetic `.scid` integration tests cover it today. Do not claim real-tick
-  bit-exact parity until that dual-run is added.
+- Tick-mode parity is verified for the legacy `rust-ticks` convention on
+  one-second buckets (bucket-aligned mid OHLC + real tick stream). Continuous
+  multi-contract stitching is not implemented in Leviathan; pass the real
+  contract `.scid` or a pre-adjusted file.
 - Multi-symbol bar semantics follow the legacy Rust bridge loop; Nautilus v2
   bar-group ordering can differ from the legacy Python per-symbol quirk (the
   golden multi-symbol fixture is generated from the legacy Rust oracle).
-- Pipeline walk-forward reuses globally computed feature columns (all features
-  are causal, so no lookahead, but session/day features in a test window can use
-  prior train history); it does not perform parameter selection
-  (`selection_source: fixed_params`). Train metrics are reported for each fold;
-  test metrics are not selected/optimized.
+- Walk-forward without `param_grid` uses fixed params (`selection_source =
+  fixed_params`); with `param_grid` it selects the best config on each train
+  fold by `validation.objective` (maximized; `max_drawdown_pct` minimized) and
+  reports `selected_params` and `selection_source = train_fold_grid`.
 - OOS cut uses floor of in-sample days with `oos_fraction` clamp [0.05, 0.5];
   exact day-boundary selection may differ by one day from the old Python worker
   in edge cases.
+- PBO requires an explicit returns matrix JSON via `--pbo-matrix`; automatic
+  matrix generation from a stage-1 parameter sweep is desk-side work.
+- Monte Carlo uses the same circular block-bootstrap statistical method but a
+  deterministic SplitMix64 PRNG (Rust), not NumPy PCG64; paths are not expected
+  to be byte-identical across implementations, only deterministic per seed.
 
 ### L2 / `.depth`
 
-- CLI `l2` mode replays real `.depth` into per-bar L2 feature columns
-  (`obi`, `depth_imbalance`, `ofi`, `spread_ticks`, `microprice_dev`, BBO
-  columns) and runs the bar execution engine for fills. Intrabar depth-VWAP
-  market fills and queue-position/liquidity-consumption simulation are **not**
-  wired into the pipeline yet; `--queue-position` and
-  `--liquidity-consumption` are accepted opt-in flags reserved for that work.
-- Core `L2Book::depth_vwap` / `execute_market_order` / marketable-limit
-  primitives and tests exist, but no real `.depth` file was available in the
-  research workspace, so real-data L2 backtests were not validated.
-- No synthetic depth is generated; missing `.depth` fails closed.
+- Market fills in `execution.mode=l2` use real replayed top-10 depth-VWAP when
+  a book snapshot exists for the bar; if the book is empty:
+  - `--liquidity-consumption` rejects the order (no synthetic liquidity);
+  - without it, the engine falls back to the bar close ± slippage model.
+- `--queue-position` is a conservative **snapshot-level liquidity gate** on
+  target exits (requires displayed liquidity at/through target price with the
+  exit-side snapshot); it is not a full event-by-event MBO queue simulator.
+- Bracket stop/target trigger ordering still uses bar OHLC high-first semantics;
+  intrabar depth path replay for bracket triggers and depth-VWAP stop fills is
+  not implemented.
+- No real `.depth` file was available in the research workspace; real-data L2
+  backtests are unvalidated. No synthetic depth is generated; missing `.depth`
+  fails closed.
 
 ### Options
 
-- Contract metadata, Black-Scholes-Merton European price/Greeks, intrinsic and
-  cash-settlement value, position expiry PnL are implemented and tested.
-- There is no option quote/trade chain replay, implied-vol surface, American
-  exercise solver, futures-style option settlement, or real option data test.
-  `options` mode currently settles positions against the last real underlying
-  close from `--data`. Greeks are not fabricated in the CLI.
+- Quote replay consumes externally supplied real option quotes (`quotes` JSON);
+  there is no built-in option chain/trade file adapter, futures-style settlement
+  workflow, or exchange exercise/assignment engine.
+- `futures_style` selects Black-76 pricing; settlement remains cash intrinsic
+  based on the underlying close. American prices use a CRR tree; Greeks for
+  American positions are European Black-Scholes Greeks at the implied vol (not
+  tree finite-difference Greeks).
+- Real option data was not available; option quote/IV/Greeks tests use synthetic
+  test fixtures only. Greeks are not fabricated in the CLI when inputs are
+  missing.
 
 ### Data / accounting
 
@@ -66,7 +89,8 @@
   integer `Money`/`Px` helpers exist but the hot engine does not use pure
   integer accounting.
 - `.scid` loader repairs invalid open and expands high/low to include open/close
-  (Stage 2 contract); original raw values are not preserved in bars.
+  (Stage 2 contract); tick-mode bar aggregation follows the legacy L1 quote/mid
+  contract.
 - CME calendar implements America/Chicago DST and 17:00 roll; exchange holidays
   and half-days are not modelled, and no roll/back-adjust logic is included for
   continuous contracts.
@@ -79,16 +103,23 @@
 
 ### Integration
 
-- The private `orderflow-backtest` desk keeps its current `nautilus-v2`
-  production backend; Leviathan is integrated through the adapter/CLI contract (see
-  `docs/INTEGRATION.md`) and dual-run cutover is not yet forced.
-- `orderflow-backtest` raw `.scid`/`.depth` files are not committed to this
-  public repo; `tests/real_data/` contains only oracle summaries and a spec.
+- `orderflow-backtest` optional backend switch is
+  `ORDERFLOW_STAGE2_BACKEND=leviathan`; default production remains `nautilus-v2`.
+  The desk-side one-week dual-run/cutover is an operational decision not yet
+  forced.
+- Raw `.scid`/`.depth` files are not committed to this public repo;
+  `tests/real_data/` contains only oracle summaries/specs. Tests activate with
+  `LEVIATHAN_REAL_SCID`.
+- Fuzz targets are provided but not run in regular CI (run manually/nightly).
+- Coverage is measured and uploaded as a CI artifact, but no hard fail-under
+  threshold is enforced yet.
+- `chrono` (transitive via Arrow/Parquet) has an upstream unmaintained advisory
+  ignored in `deny.toml` with a documented reason; revisit when upgrading Arrow.
 
 ### Performance
 
 - Benchmark numbers are machine-specific (Intel i7-5500U, 7.6 GB RAM) and use
-  the deterministic bench signal pattern; cold-disk first run is slower (page
-  cache). No claims are made for other machines/patterns before measurement.
-- CLI `run` with full validation and Parquet output is heavier than `bench`
-  (position/cash series, JSON trades, validation extras).
+  the deterministic bench signal pattern; cold-disk first run is slower.
+- 4M bar warm runs vary ~0.47–0.63 s on the reference machine (≤1 s target met,
+  0.5 s stretch not guaranteed). Tick benchmark mode exists (`bench --mode tick`)
+  but no large-scale tick throughput claim is made here.

@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bitset::{BitSet, SignalBits};
+use crate::l2::L2BarSnapshot;
 use crate::types::{money_round, py_round, round_bar_value, round_tick, Instrument, Px};
 
 pub const BUY: i32 = 1;
@@ -124,6 +125,13 @@ pub struct SymbolInput<'a> {
     pub low: &'a [f64],
     pub close: &'a [f64],
     pub signals: SignalBits,
+    /// Optional per-bar real L2 book snapshots (single-symbol L2 mode).
+    pub l2_snapshots: Option<&'a [L2BarSnapshot]>,
+    /// When true, market orders require full displayed depth liquidity.
+    pub l2_liquidity_consumption: bool,
+    /// When true, bracket target exits require snapshot-level liquidity at the
+    /// target price (conservative snapshot queue gate).
+    pub l2_queue_position: bool,
 }
 
 impl<'a> SymbolInput<'a> {
@@ -142,7 +150,22 @@ impl<'a> SymbolInput<'a> {
             low,
             close,
             signals,
+            l2_snapshots: None,
+            l2_liquidity_consumption: false,
+            l2_queue_position: false,
         }
+    }
+
+    pub fn with_l2(
+        mut self,
+        snapshots: &'a [L2BarSnapshot],
+        liquidity_consumption: bool,
+        queue_position: bool,
+    ) -> Self {
+        self.l2_snapshots = Some(snapshots);
+        self.l2_liquidity_consumption = liquidity_consumption;
+        self.l2_queue_position = queue_position;
+        self
     }
 }
 
@@ -279,6 +302,9 @@ struct SymbolState<'a> {
     l: &'a [f64],
     c: &'a [f64],
     signals: SignalBits,
+    l2_snapshots: Option<&'a [L2BarSnapshot]>,
+    l2_liquidity_consumption: bool,
+    l2_queue_position: bool,
     last_close: f64,
     last_ts: i64,
     last_raw: Option<f64>,
@@ -451,13 +477,27 @@ impl<'a> Sim<'a> {
     }
 
     fn trigger_bracket(&mut self, si: usize, price: f64, bar_idx: usize, which_target: bool) {
-        let (side, qty, prec, tick, fee_unit) = {
+        let (side, qty, prec, tick, fee_unit, queue_gate) = {
             let st = &self.symbols[si];
             let Some(b) = st.bracket else {
                 return;
             };
-            (b.side, b.qty, st.precision, st.tick, st.fee_unit)
+            let gate = if which_target && st.l2_queue_position {
+                match st.l2_snapshots.and_then(|s| s.get(bar_idx)) {
+                    Some(snap) => {
+                        let exit_side = if b.side > 0 { SELL } else { BUY };
+                        !snap.has_liquidity_at(exit_side, price, b.qty as f64)
+                    }
+                    None => true,
+                }
+            } else {
+                false
+            };
+            (b.side, b.qty, st.precision, st.tick, st.fee_unit, gate)
         };
+        if queue_gate {
+            return;
+        }
         let ts = self.ts[bar_idx];
         let slip = (self.slip_ticks as f64) * tick;
         let long = side == BUY;
@@ -628,19 +668,60 @@ impl<'a> Sim<'a> {
     }
 
     fn fill_order(&mut self, si: usize, order: &Order, bar_idx: usize, clock_ts: i64) {
-        let (close, prec, tick, fee_unit) = {
+        let (close, prec, tick, fee_unit, l2_snap, l2_liq) = {
             let st = &self.symbols[si];
-            (st.book_close, st.precision, st.tick, st.fee_unit)
+            (
+                st.book_close,
+                st.precision,
+                st.tick,
+                st.fee_unit,
+                st.l2_snapshots.and_then(|s| s.get(bar_idx)),
+                st.l2_liquidity_consumption,
+            )
         };
         let side = order.side;
         let qty = order.qty;
         let slip = (self.slip_ticks as f64) * tick;
-        let raw_px = if side == BUY {
-            close + slip
+        let mut reject = false;
+        let px = if let Some(snap) = l2_snap {
+            match snap.depth_vwap(side, qty as f64) {
+                Some((vwap, filled, _)) if filled + 1e-9 >= qty as f64 => py_round(vwap, prec),
+                Some(_) | None => {
+                    if l2_liq {
+                        reject = true;
+                        0.0
+                    } else {
+                        let raw_px = if side == BUY {
+                            close + slip
+                        } else {
+                            close - slip
+                        };
+                        py_round(raw_px, prec)
+                    }
+                }
+            }
+        } else if l2_liq {
+            reject = true;
+            0.0
         } else {
-            close - slip
+            let raw_px = if side == BUY {
+                close + slip
+            } else {
+                close - slip
+            };
+            py_round(raw_px, prec)
         };
-        let px = py_round(raw_px, prec);
+        if reject {
+            if order.kind == OrderKind::Entry {
+                let st = &mut self.symbols[si];
+                st.entry_ids.retain(|&x| x != order.oid);
+                st.pending_entry = false;
+                st.pending_child = None;
+            } else {
+                self.symbols[si].pending_exit = false;
+            }
+            return;
+        }
         let fee = money_round(fee_unit * (qty as f64));
         if order.kind == OrderKind::Entry {
             let st = &mut self.symbols[si];
@@ -1098,6 +1179,9 @@ pub fn run_bar_engine(
             l: input.low,
             c: input.close,
             signals: input.signals,
+            l2_snapshots: input.l2_snapshots,
+            l2_liquidity_consumption: input.l2_liquidity_consumption,
+            l2_queue_position: input.l2_queue_position,
             last_close: first_c,
             last_ts: 0,
             last_raw: None,

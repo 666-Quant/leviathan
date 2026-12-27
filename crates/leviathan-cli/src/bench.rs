@@ -5,10 +5,10 @@ use std::time::Instant;
 
 use clap::Args;
 use leviathan_core::{
-    run_bar_engine, BitSet, EngineConfig, ExecutionMode, Instrument, SignalBits, Sizing,
-    SymbolInput,
+    run_bar_engine, run_tick_engine, BitSet, EngineConfig, ExecutionMode, Instrument, SignalBits,
+    Sizing, SymbolInput, Tick,
 };
-use leviathan_data::scid::{stream_scid, ScidRecord};
+use leviathan_data::scid::{stream_scid, ScidFile, ScidRecord};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -23,6 +23,9 @@ pub struct BenchArgs {
     /// Start row offset.
     #[arg(long, default_value_t = 0)]
     pub start: usize,
+    /// Execution mode: bar or tick (tick uses the real .scid record stream).
+    #[arg(long, default_value = "bar")]
+    pub mode: String,
     /// Worker threads (single simulation stays deterministic single-thread).
     #[arg(long, default_value_t = 1)]
     pub threads: usize,
@@ -120,6 +123,110 @@ fn bench_inner(args: &BenchArgs) -> Result<i32, String> {
         return Err("no records loaded".into());
     }
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+
+    if args.mode.eq_ignore_ascii_case("tick") {
+        let tf_ns = 1_000_000_000i64;
+        let bar_cols = crate::pipeline::load_scid_tick_bars_legacy(
+            &args.scid, args.start, args.bars, tf_ns, 0.25,
+        )?;
+        let n_bars = bar_cols.len();
+        let t_sig = Instant::now();
+        let words = n_bars.div_ceil(64);
+        let mut le = vec![0u64; words];
+        let mut lx = vec![0u64; words];
+        let mut se = vec![0u64; words];
+        let mut sx = vec![0u64; words];
+        let mut prev = bar_cols.close[0];
+        for i in 0..n_bars {
+            let c = bar_cols.close[i];
+            let up = c > prev;
+            let down = c < prev;
+            if up && i % 17 == 0 {
+                le[i >> 6] |= 1u64 << (i & 63);
+            }
+            if down && i % 23 == 0 {
+                se[i >> 6] |= 1u64 << (i & 63);
+            }
+            if i % 97 == 0 && down {
+                lx[i >> 6] |= 1u64 << (i & 63);
+            }
+            if i % 101 == 0 && up {
+                sx[i >> 6] |= 1u64 << (i & 63);
+            }
+            prev = c;
+        }
+        let signals = SignalBits {
+            long_entry: BitSet::from_words(le, n_bars),
+            long_exit: BitSet::from_words(lx, n_bars),
+            short_entry: BitSet::from_words(se, n_bars),
+            short_exit: BitSet::from_words(sx, n_bars),
+        };
+        let sig_ms = t_sig.elapsed().as_secs_f64() * 1000.0;
+        let instrument = Instrument::new("MES", 0.25, 1.25, 5.0, 2, 0.94);
+        let cfg = EngineConfig {
+            stop_ticks: Some(16.0),
+            target_ticks: Some(32.0),
+            init_cash: 100_000.0,
+            fee_multiplier: 1.0,
+            slippage_ticks: 1,
+            latency_ns: 2_000_000,
+            sizing: Sizing::FixedContracts { contracts: 1 },
+            mode: ExecutionMode::Tick,
+            collect_series: false,
+        };
+        let file = ScidFile::open(&args.scid)?;
+        let total = file.len().min(args.start.saturating_add(n));
+        let tick_count = total.saturating_sub(args.start);
+        let ticks_iter = (args.start..total).map(move |idx| {
+            let rec = file.record(idx);
+            Tick {
+                ts_ns: rec.ts_ns,
+                low: rec.low,
+                high: rec.high,
+            }
+        });
+        let t_sim = Instant::now();
+        let out = run_tick_engine(
+            &bar_cols.ts,
+            &bar_cols.close,
+            &signals,
+            &instrument,
+            &cfg,
+            tf_ns,
+            ticks_iter,
+        )?;
+        let sim_ms = t_sim.elapsed().as_secs_f64() * 1000.0;
+        let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+        let rss_mb = peak_rss_mb();
+        let result = json!({
+            "bars": n_bars,
+            "ticks": tick_count,
+            "mode": "tick",
+            "start": args.start,
+            "scid": args.scid.display().to_string(),
+            "backend": "leviathan",
+            "trades": out.trades.len(),
+            "equity_end": (out.final_equity * 100.0).round() / 100.0,
+            "seconds": round3(total_ms / 1000.0),
+            "timings_ms": {
+                "load": round3(load_ms),
+                "signals": round3(sig_ms),
+                "simulate": round3(sim_ms),
+                "total": round3(total_ms),
+            },
+            "peak_rss_mb": (rss_mb * 10.0).round() / 10.0,
+            "threads": args.threads,
+        });
+        if let Some(path) = &args.out {
+            std::fs::write(
+                path,
+                format!("{}\n", serde_json::to_string_pretty(&result).unwrap()),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        println!("{}", serde_json::to_string(&result).unwrap_or_default());
+        return Ok(0);
+    }
 
     // Deterministic signal pattern identical to tools/bench_nautilus_stage2.py:
     // le = (c > prev) & (idx % 17 == 0), se = (c < prev) & (idx % 23 == 0),

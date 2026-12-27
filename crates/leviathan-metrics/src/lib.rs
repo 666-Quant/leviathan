@@ -1112,41 +1112,38 @@ pub fn deflated_sharpe_ratio_from_returns(
         return Err("DSR requires at least 3 return observations".into());
     }
     let m = mean(&x);
-    let sd = std_ddof0(&x);
-    if !sd.is_finite() || sd <= 0.0 {
+    let sd = std_ddof1(&x);
+    if !sd.is_finite() || sd <= 1e-12 {
         return Err("DSR: return series has zero/non-finite volatility".into());
     }
     let sr = m / sd;
-    let m2: f64 = x.iter().map(|&v| ((v - m) / sd).powi(2)).sum::<f64>() / n as f64;
-    let m3: f64 = x.iter().map(|&v| ((v - m) / sd).powi(3)).sum::<f64>() / n as f64;
-    let m4: f64 = x.iter().map(|&v| ((v - m) / sd).powi(4)).sum::<f64>() / n as f64;
-    let skew = m3;
-    let kurtosis = m4; // raw kurtosis, normal = 3
+    let d: Vec<f64> = x.iter().map(|&v| v - m).collect();
+    let m2 = d.iter().map(|v| v * v).sum::<f64>() / n as f64;
+    if m2 <= 0.0 {
+        return Err("DSR: degenerate return moments".into());
+    }
+    let skew = d.iter().map(|v| v * v * v).sum::<f64>() / n as f64 / m2.powf(1.5);
+    let kurtosis = d.iter().map(|v| v * v * v * v).sum::<f64>() / n as f64 / (m2 * m2);
     let n_trials = n_trials.max(1);
-    let sr0 = if n_trials <= 1 {
-        0.0
-    } else {
-        let var = sr_variance.unwrap_or(0.0);
-        if !var.is_finite() || var < 0.0 {
-            return Err("DSR: sr_variance must be finite and >= 0".into());
-        }
-        let var_sr = if var > 0.0 { var } else { 1.0 / (n as f64) };
+    let var = sr_variance.unwrap_or(0.0);
+    if !var.is_finite() || var < 0.0 {
+        return Err("DSR: sr_variance must be finite and >= 0".into());
+    }
+    let sr0 = if n_trials > 1 && var > 1e-18 {
         let gamma = 0.5772156649015329;
         let z1 = norm_ppf(1.0 - 1.0 / n_trials as f64);
         let z2 = norm_ppf(1.0 - 1.0 / (n_trials as f64 * std::f64::consts::E));
-        (var_sr.sqrt()) * ((1.0 - gamma) * z1 + gamma * z2)
+        var.sqrt() * ((1.0 - gamma) * z1 + gamma * z2)
+    } else {
+        0.0
     };
     let denom_sq = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr * sr;
     if !denom_sq.is_finite() || denom_sq <= 0.0 {
         return Err("DSR: invalid variance term".into());
     }
     let z = (sr - sr0) * ((n - 1) as f64).sqrt() / denom_sq.sqrt();
-    let dsr = norm_cdf(z);
-    let _ = m2;
-    let _ = n_trials;
-    Ok(dsr)
+    Ok(norm_cdf(z))
 }
-
 /// Convenience DSR from daily returns with defaults.
 pub fn deflated_sharpe_ratio(
     daily_ret: &[f64],
@@ -1168,64 +1165,48 @@ pub struct PboResult {
     pub n_blocks: usize,
     pub n_combinations: usize,
     pub max_combos: usize,
+    pub median_oos_rank: Option<f64>,
 }
 
+/// Balanced block combinations of `k` from `0..n`; full enumeration when it
+/// fits under `limit`, otherwise deterministic SplitMix64 sampling.
 fn combinations(n: usize, k: usize, limit: usize, seed: u64) -> Vec<Vec<usize>> {
     let mut all: Vec<Vec<usize>> = Vec::new();
-    let mut cur = Vec::with_capacity(k);
-    fn rec(
-        start: usize,
-        n: usize,
-        k: usize,
-        limit: usize,
-        cur: &mut Vec<usize>,
-        out: &mut Vec<Vec<usize>>,
-    ) {
-        if out.len() >= limit && limit < usize::MAX {
-            return;
-        }
-        if cur.len() == k {
-            out.push(cur.clone());
-            return;
-        }
-        let need = k - cur.len();
-        for i in start..=(n - need) {
-            cur.push(i);
-            rec(i + 1, n, k, limit, cur, out);
-            cur.pop();
-            if out.len() >= limit && limit < usize::MAX {
+    let total = binomial_upper(n, k);
+    if total <= limit as u128 {
+        let mut cur = Vec::with_capacity(k);
+        fn rec(n: usize, k: usize, start: usize, cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if cur.len() == k {
+                out.push(cur.clone());
                 return;
             }
-        }
-    }
-    if limit < usize::MAX {
-        // For large C(S, S/2), deterministic combinatorial sampling.
-        let total_est = binomial_upper(n, k);
-        if total_est <= limit as u128 {
-            rec(0, n, k, usize::MAX, &mut cur, &mut all);
-            return all;
-        }
-        let mut rng = SplitMix64::new(seed);
-        let mut seen = std::collections::BTreeSet::new();
-        let mut attempts = 0usize;
-        while all.len() < limit && attempts < limit * 50 + 1000 {
-            attempts += 1;
-            let mut idx: Vec<usize> = (0..n).collect();
-            // partial Fisher-Yates for k picks, then sort
-            let mut picked = Vec::with_capacity(k);
-            for i in 0..k {
-                let j = i + rng.next_usize(n - i);
-                idx.swap(i, j);
-                picked.push(idx[i]);
-            }
-            picked.sort_unstable();
-            if seen.insert(picked.clone()) {
-                all.push(picked);
+            let need = k - cur.len();
+            for i in start..=(n - need) {
+                cur.push(i);
+                rec(n, k, i + 1, cur, out);
+                cur.pop();
             }
         }
+        rec(n, k, 0, &mut cur, &mut all);
         return all;
     }
-    rec(0, n, k, limit, &mut cur, &mut all);
+    let mut rng = SplitMix64::new(seed);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut attempts = 0usize;
+    while all.len() < limit && attempts < limit * 80 + 2000 {
+        attempts += 1;
+        let mut idx: Vec<usize> = (0..n).collect();
+        let mut picked = Vec::with_capacity(k);
+        for i in 0..k {
+            let j = i + rng.next_usize(n - i);
+            idx.swap(i, j);
+            picked.push(idx[i]);
+        }
+        picked.sort_unstable();
+        if seen.insert(picked.clone()) {
+            all.push(picked);
+        }
+    }
     all
 }
 
@@ -1241,15 +1222,32 @@ fn binomial_upper(n: usize, k: usize) -> u128 {
     res
 }
 
+fn ndarray_split(n_days: usize, s_blocks: usize) -> Vec<Vec<usize>> {
+    // Matches numpy.array_split(np.arange(n_days), s_blocks).
+    let base = n_days / s_blocks;
+    let rem = n_days % s_blocks;
+    let mut out = Vec::with_capacity(s_blocks);
+    let mut start = 0usize;
+    for i in 0..s_blocks {
+        let len = base + usize::from(i < rem);
+        out.push((start..start + len).collect());
+        start += len;
+    }
+    out
+}
+
 /// Probability of Backtest Overfitting via Combinatorially Symmetric
-/// Cross-Validation (CSCV). `returns[t][s]` is the per-period return of
-/// strategy `s` at time `t` (all rows equal length >= 4). Blocks S = 8
-/// (even) when the observation count allows; splits are balanced halves.
+/// Cross-Validation (CSCV), aligned with the desk's `validate.compute_pbo`
+/// algorithm: 16 balanced blocks when possible (8/even fallback), in-sample
+/// Sharpe selection, OOS Sharpe rank with 0.5 tie handling and rank clamp.
+/// `returns[t][s]` is the per-period return of strategy `s` at time `t`
+/// (rows = observations, columns = strategies; transpose for the legacy
+/// `daily_ret` N-strategies x T-days orientation).
 pub fn pbo_cscv(returns: &[Vec<f64>], max_combos: usize, seed: u64) -> Result<PboResult, String> {
     if returns.is_empty() {
         return Err("PBO: empty returns matrix".into());
     }
-    let n_obs = returns.len();
+    let n_days = returns.len();
     let n_strats = returns[0].len();
     if n_strats < 2 {
         return Err("PBO: at least 2 strategies are required".into());
@@ -1262,77 +1260,95 @@ pub fn pbo_cscv(returns: &[Vec<f64>], max_combos: usize, seed: u64) -> Result<Pb
             return Err(format!("PBO: non-finite return in row {i}"));
         }
     }
-    if n_obs < 4 {
-        return Err("PBO: at least 4 observations are required".into());
+    let s_blocks = if n_days >= 16 {
+        16
+    } else if n_days.is_multiple_of(2) {
+        n_days
+    } else {
+        n_days.saturating_sub(1)
+    };
+    if s_blocks < 2 {
+        return Err("PBO: at least 2 observations (even) are required".into());
     }
-    // Choose even S <= min(8, floor(n_obs/2)*2) so each block has >= 1 obs;
-    // prefer 8, fall back to largest even <= n_obs (and <= 8).
-    let mut n_blocks = 8usize.min(n_obs);
-    if n_blocks % 2 == 1 {
-        n_blocks -= 1;
+    // Legacy matrix orientation: strategies x days.
+    let mut mat = vec![vec![0.0f64; n_days]; n_strats];
+    for t in 0..n_days {
+        for s in 0..n_strats {
+            mat[s][t] = returns[t][s];
+        }
     }
-    if n_blocks < 2 {
-        return Err("PBO: too few observations to form 2 blocks".into());
-    }
-    let blocks: Vec<(usize, usize)> = (0..n_blocks)
-        .map(|b| (b * n_obs / n_blocks, (b + 1) * n_obs / n_blocks))
-        .collect();
-    let k = n_blocks / 2;
+    let day_blocks = ndarray_split(n_days, s_blocks);
+    let half = s_blocks / 2;
     let max_combos = max_combos.max(1);
-    let combos = combinations(n_blocks, k, max_combos, seed);
-    let mut omega_le_half = 0usize;
-    let mut n_valid = 0usize;
-    let mut is_perf = vec![0.0f64; n_strats];
-    let mut oos_perf = vec![0.0f64; n_strats];
-    for combo in &combos {
-        let mut is_block = vec![false; n_blocks];
-        for &b in combo {
-            is_block[b] = true;
-        }
-        is_perf.iter_mut().for_each(|x| *x = 0.0);
-        oos_perf.iter_mut().for_each(|x| *x = 0.0);
-        for (b, &(s, e)) in blocks.iter().enumerate() {
-            let target = if is_block[b] {
-                &mut is_perf
-            } else {
-                &mut oos_perf
-            };
-            for t in s..e {
-                for j in 0..n_strats {
-                    target[j] += returns[t][j];
-                }
-            }
-        }
-        // Best IS strategy by total return (ties resolved by lowest index).
-        let mut best_is = 0usize;
-        for j in 1..n_strats {
-            if is_perf[j] > is_perf[best_is] {
-                best_is = j;
-            }
-        }
-        // Rank of best_is among OOS performance: ascending rank / n_strats.
-        let mut rank = 1usize;
-        for j in 0..n_strats {
-            if j != best_is && oos_perf[j] < oos_perf[best_is] {
-                rank += 1;
-            }
-        }
-        let omega = rank as f64 / n_strats as f64;
-        if omega <= 0.5 {
-            omega_le_half += 1;
-        }
-        n_valid += 1;
-    }
-    if n_valid == 0 {
+    let mut combos = combinations(s_blocks, half, max_combos, seed.wrapping_add(1));
+    if combos.is_empty() {
         return Err("PBO: no valid combinations".into());
     }
+    combos.sort();
+    let mut pbo_hits = 0usize;
+    let mut ranks: Vec<f64> = Vec::new();
+    for is_idx in &combos {
+        let mut is_days: Vec<usize> = Vec::new();
+        let mut oos_days: Vec<usize> = Vec::new();
+        for b in 0..s_blocks {
+            if is_idx.contains(&b) {
+                is_days.extend_from_slice(&day_blocks[b]);
+            } else {
+                oos_days.extend_from_slice(&day_blocks[b]);
+            }
+        }
+        if is_days.len() < 2 || oos_days.len() < 2 {
+            continue;
+        }
+        let mut is_sr = vec![0.0f64; n_strats];
+        let mut oos_sr = vec![0.0f64; n_strats];
+        for s in 0..n_strats {
+            let is_vals: Vec<f64> = is_days.iter().map(|&t| mat[s][t]).collect();
+            let oos_vals: Vec<f64> = oos_days.iter().map(|&t| mat[s][t]).collect();
+            let is_m = mean(&is_vals);
+            let is_sd = std_ddof1(&is_vals);
+            is_sr[s] = if is_sd > 1e-12 { is_m / is_sd } else { 0.0 };
+            let oos_m = mean(&oos_vals);
+            let oos_sd = std_ddof1(&oos_vals);
+            oos_sr[s] = if oos_sd > 1e-12 { oos_m / oos_sd } else { 0.0 };
+        }
+        let mut best = 0usize;
+        for s in 1..n_strats {
+            if is_sr[s] > is_sr[best] {
+                best = s;
+            }
+        }
+        let oos_best = oos_sr[best];
+        let less = oos_sr.iter().filter(|&&v| v < oos_best).count() as f64;
+        let equal = oos_sr.iter().filter(|&&v| v == oos_best).count() as f64;
+        let mut rank = (less + 0.5 * equal) / n_strats as f64;
+        let clamp_lo = 1.0 / (2.0 * n_strats as f64);
+        let clamp_hi = 1.0 - clamp_lo;
+        rank = rank.clamp(clamp_lo, clamp_hi);
+        ranks.push(rank);
+        if (rank / (1.0 - rank)).ln() <= 0.0 {
+            pbo_hits += 1;
+        }
+    }
+    let n_splits = ranks.len();
+    if n_splits == 0 {
+        return Err("PBO: no valid combinations".into());
+    }
+    let mut sorted = ranks.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = if sorted.len() % 2 == 1 {
+        sorted[sorted.len() / 2]
+    } else {
+        (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0
+    };
     Ok(PboResult {
-        pbo: omega_le_half as f64 / n_valid as f64,
+        pbo: pbo_hits as f64 / n_splits as f64,
         n_strategies: n_strats,
-        n_observations: n_obs,
-        n_blocks,
-        n_combinations: n_valid,
+        n_observations: n_days,
+        n_blocks: s_blocks,
+        n_combinations: n_splits,
         max_combos,
+        median_oos_rank: Some(median),
     })
 }
 

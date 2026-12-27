@@ -1,0 +1,30 @@
+{
+  "spec_version": 1,
+  "id": "wf-grid-test",
+  "symbols": ["MNQ"],
+  "timeframe": "1s",
+  "params": {"thr": 0, "stop_ticks": 20, "rr": 2.0},
+  "rules": {
+    "long_entry": "close > open and close > thr and bar_index % 17 == 0",
+    "short_entry": "close < open and close > thr and bar_index % 23 == 0",
+    "long_exit": "bar_index % 97 == 0 and close < open",
+    "short_exit": "bar_index % 101 == 0 and close > open"
+  },
+  "costs": {"fee_per_side_usd": 0.94, "slippage_ticks": 1},
+  "risk": {
+    "stop_ticks": "stop_ticks",
+    "rr": "rr",
+    "sizing": {"mode": "fixed_contracts", "contracts": 1}
+  },
+  "execution": {"mode": "bar", "latency_ms": 2.0},
+  "backtest": {"init_cash": 100000.0, "full_sample": true},
+  "validation": {
+    "objective": "net_sharpe",
+    "walk_forward": {
+      "windows": 2,
+      "anchored": false,
+      "min_train_frac": 0.5,
+      "param_grid": {"thr": [0, 1000]}
+    }
+  }
+}

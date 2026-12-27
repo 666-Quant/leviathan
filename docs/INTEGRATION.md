@@ -83,8 +83,8 @@ available for parallel verification. This repository does not modify the
 
 ## Dual-run status in this workspace
 
-The real-data MESZ24 20k parity was verified directly against the frozen Stage 2
-oracle (`stage2_exact.py`) and stored in `tests/real_data/`. A desk-side adapter
-and one-week dual-run report are operational steps in `orderflow-backtest`; they
-are tracked here as integration contract + cutover criteria, not claimed as
-completed production cutover.
+The real-data MESZ24 20k bar and 20k-record tick parity runs were verified
+against the frozen Stage 2 oracles and stored in `tests/real_data/`. The
+desk-side adapter (including in-memory ctx bridge) is added under
+`orderflow-backtest` with a passing adapter test; the one-week dual-run report
+and production default cutover remain operational steps owned by the desk.

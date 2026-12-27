@@ -235,6 +235,10 @@ pub struct WalkForwardSpec {
     pub anchored: bool,
     #[serde(default = "default_min_train")]
     pub min_train_frac: f64,
+    /// Optional parameter grid for train-fold objective selection. Each key is
+    /// a spec param name and each value is a list of candidate values.
+    #[serde(default)]
+    pub param_grid: Option<BTreeMap<String, Vec<Value>>>,
 }
 
 fn default_wf_windows() -> usize {
@@ -473,6 +477,27 @@ impl StrategySpec {
             return Err("backtest.init_cash must be finite and positive".into());
         }
         self.risk.sizing.to_core()?;
+        if let Some(wf) = &self.validation.walk_forward {
+            if let Some(grid) = &wf.param_grid {
+                for (k, values) in grid {
+                    if values.is_empty() {
+                        return Err(format!("walk_forward.param_grid.{k} must be non-empty"));
+                    }
+                    for v in values {
+                        match v {
+                            Value::Number(n)
+                                if n.as_f64().map(|x| x.is_finite()).unwrap_or(false) => {}
+                            Value::Bool(_) | Value::String(_) => {}
+                            _ => {
+                                return Err(format!(
+                                    "walk_forward.param_grid.{k} has invalid value"
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (k, v) in &self.params {
             match v {
                 Value::Number(n) => {

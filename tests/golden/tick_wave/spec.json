@@ -1,0 +1,14 @@
+{
+  "spec_version": 1, "id": "tick-wave", "symbols": ["MES"], "timeframe": "1s",
+  "params": {},
+  "rules": {
+    "long_entry": "close > 100.5",
+    "short_entry": "close < 99.75",
+    "long_exit": "close < 100.25",
+    "short_exit": "close > 100.25"
+  },
+  "costs": {"fee_per_side_usd": 0.94, "slippage_ticks": 1},
+  "risk": {"stop_ticks": 3, "target_ticks": 6, "sizing": {"mode": "fixed_contracts", "contracts": 1, "max_contracts": 1}},
+  "execution": {"mode": "tick", "latency_ms": 2.0},
+  "backtest": {"init_cash": 100000.0, "full_sample": true}
+}

@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use leviathan_core::l2::{DepthEvent, L2FeatureState, L2Features};
+use leviathan_core::l2::{DepthEvent, L2BarSnapshot, L2FeatureState, L2Features};
 use leviathan_data::depth::{validate_depth_record, DepthReader};
 
 /// Replay a real Sierra `.depth` file into per-bar L2 feature columns aligned
 /// to `bar_ts`. Fail-closed: missing, truncated, non-monotonic or unknown
 /// command files are rejected; no synthetic depth is generated.
+#[allow(clippy::type_complexity)]
 pub fn replay_depth_features(
     depth_path: &std::path::Path,
     bar_ts: &[i64],
@@ -16,7 +17,7 @@ pub fn replay_depth_features(
     tick_size: f64,
     queue_position: bool,
     liquidity_consumption: bool,
-) -> Result<BTreeMap<String, Vec<f64>>, String> {
+) -> Result<(BTreeMap<String, Vec<f64>>, Vec<L2BarSnapshot>), String> {
     if !price_multiplier.is_finite() || price_multiplier <= 0.0 {
         return Err("L2: price_multiplier must be finite and positive".into());
     }
@@ -30,6 +31,7 @@ pub fn replay_depth_features(
     let reader = DepthReader::open(depth_path)?;
     let mut state = L2FeatureState::new();
     let mut by_bucket: BTreeMap<i64, L2Features> = BTreeMap::new();
+    let mut snap_by_bucket: BTreeMap<i64, L2BarSnapshot> = BTreeMap::new();
     let mut last_ts = i64::MIN;
     for idx in 0..reader.count {
         let rec = reader.record(idx);
@@ -52,6 +54,7 @@ pub fn replay_depth_features(
         if let Some(feat) = state.apply(&event, price_multiplier, tick_size, 10)? {
             let bucket = rec.ts_ns.div_euclid(tf_ns) * tf_ns;
             by_bucket.insert(bucket, feat);
+            snap_by_bucket.insert(bucket, L2BarSnapshot::from_book(&state.book, rec.ts_ns));
         }
     }
     if by_bucket.is_empty() {
@@ -74,6 +77,8 @@ pub fn replay_depth_features(
     let mut bid_qty = nan();
     let mut ask_qty = nan();
     let mut matched = 0usize;
+    let mut snapshots: Vec<L2BarSnapshot> = Vec::with_capacity(n);
+    let mut last_snapshot = L2BarSnapshot::default();
     for (i, &ts) in bar_ts.iter().enumerate() {
         let bucket = ts.div_euclid(tf_ns) * tf_ns;
         let feat = by_bucket.range(..=bucket).next_back().map(|(_, f)| *f);
@@ -97,6 +102,12 @@ pub fn replay_depth_features(
                 matched += 1;
             }
         }
+        if let Some((_, snap)) = snap_by_bucket.range(..=bucket).next_back() {
+            last_snapshot = *snap;
+        }
+        let mut bar_snap = last_snapshot;
+        bar_snap.ts_ns = ts;
+        snapshots.push(bar_snap);
     }
     if matched == 0 {
         return Err(format!(
@@ -116,5 +127,5 @@ pub fn replay_depth_features(
     out.insert("l2_spread".to_string(), spread);
     out.insert("l2_bid_qty".to_string(), bid_qty);
     out.insert("l2_ask_qty".to_string(), ask_qty);
-    Ok(out)
+    Ok((out, snapshots))
 }

@@ -38,6 +38,10 @@ pub struct OptionContract {
     pub multiplier: f64,
     pub exercise_style: ExerciseStyle,
     pub settlement_type: SettlementType,
+    /// Futures-style option (e.g. CME futures options): priced off the futures
+    /// price with Black-76 when true.
+    #[serde(default)]
+    pub futures_style: bool,
 }
 
 impl OptionContract {
@@ -233,6 +237,365 @@ impl OptionPosition {
     }
 }
 
+/// Black-76 price and Greeks for a European option on a futures contract.
+pub fn black76(
+    right: OptionRight,
+    futures_price: f64,
+    strike: f64,
+    time_to_expiry: f64,
+    vol: f64,
+    rate: f64,
+) -> Result<Greeks, String> {
+    if !futures_price.is_finite() || futures_price <= 0.0 {
+        return Err("black76: futures_price must be finite and positive".into());
+    }
+    if !strike.is_finite() || strike <= 0.0 {
+        return Err("black76: strike must be finite and positive".into());
+    }
+    if !time_to_expiry.is_finite() || time_to_expiry < 0.0 {
+        return Err("black76: time_to_expiry must be finite and >= 0".into());
+    }
+    if !vol.is_finite() || vol < 0.0 || !rate.is_finite() {
+        return Err("black76: invalid vol/rate".into());
+    }
+    let disc = (-rate * time_to_expiry).exp();
+    let intrinsic = match right {
+        OptionRight::Call => (futures_price - strike).max(0.0),
+        OptionRight::Put => (strike - futures_price).max(0.0),
+    } * disc;
+    if time_to_expiry == 0.0 || vol == 0.0 {
+        let delta = match right {
+            OptionRight::Call => {
+                if futures_price > strike {
+                    disc
+                } else {
+                    0.0
+                }
+            }
+            OptionRight::Put => {
+                if futures_price < strike {
+                    -disc
+                } else {
+                    0.0
+                }
+            }
+        };
+        return Ok(Greeks {
+            price: intrinsic,
+            delta,
+            gamma: 0.0,
+            theta: 0.0,
+            vega: 0.0,
+            rho: 0.0,
+        });
+    }
+    let sqrt_t = time_to_expiry.sqrt();
+    let d1 = ((futures_price / strike).ln() + 0.5 * vol * vol * time_to_expiry) / (vol * sqrt_t);
+    let d2 = d1 - vol * sqrt_t;
+    let (price, delta, theta, rho) = match right {
+        OptionRight::Call => {
+            let price = disc * (futures_price * norm_cdf(d1) - strike * norm_cdf(d2));
+            let delta = disc * norm_cdf(d1);
+            let theta = -disc * futures_price * norm_pdf(d1) * vol / (2.0 * sqrt_t) + rate * price;
+            let rho = -time_to_expiry * price;
+            (price, delta, theta, rho)
+        }
+        OptionRight::Put => {
+            let price = disc * (strike * norm_cdf(-d2) - futures_price * norm_cdf(-d1));
+            let delta = -disc * norm_cdf(-d1);
+            let theta = -disc * futures_price * norm_pdf(d1) * vol / (2.0 * sqrt_t) + rate * price;
+            let rho = -time_to_expiry * price;
+            (price, delta, theta, rho)
+        }
+    };
+    let gamma = disc * norm_pdf(d1) / (futures_price * vol * sqrt_t);
+    let vega = disc * futures_price * norm_pdf(d1) * sqrt_t;
+    Ok(Greeks {
+        price,
+        delta,
+        gamma,
+        theta,
+        vega,
+        rho,
+    })
+}
+
+/// Implied volatility via robust bisection on the European Black-Scholes price
+/// (or Black-76 when `futures_style` is true). Returns an error when the target
+/// price is outside the no-arbitrage bounds.
+#[allow(clippy::too_many_arguments)]
+pub fn implied_volatility(
+    right: OptionRight,
+    target_price: f64,
+    spot_or_futures: f64,
+    strike: f64,
+    time_to_expiry: f64,
+    rate: f64,
+    dividend_yield: f64,
+    futures_style: bool,
+) -> Result<f64, String> {
+    if !target_price.is_finite() || target_price <= 0.0 {
+        return Err("IV: target_price must be finite and positive".into());
+    }
+    if !time_to_expiry.is_finite() || time_to_expiry <= 0.0 {
+        return Err("IV: time_to_expiry must be positive".into());
+    }
+    let price_at = |v: f64| -> Result<f64, String> {
+        if futures_style {
+            black76(right, spot_or_futures, strike, time_to_expiry, v, rate).map(|g| g.price)
+        } else {
+            black_scholes(
+                right,
+                spot_or_futures,
+                strike,
+                time_to_expiry,
+                v,
+                rate,
+                dividend_yield,
+            )
+            .map(|g| g.price)
+        }
+    };
+    let lo = 1e-5f64;
+    let hi = 5.0f64;
+    let p_lo = price_at(lo)?;
+    let p_hi = price_at(hi)?;
+    let tol = 1e-8 * target_price.max(1.0);
+    if target_price < p_lo - tol || target_price > p_hi + tol {
+        return Err(format!(
+            "IV: target price {target_price} outside model bounds [{p_lo}, {p_hi}]"
+        ));
+    }
+    let mut a = lo;
+    let mut b = hi;
+    for _ in 0..120 {
+        let mid = 0.5 * (a + b);
+        let p = price_at(mid)?;
+        if (p - target_price).abs() <= tol {
+            return Ok(mid);
+        }
+        if p < target_price {
+            a = mid;
+        } else {
+            b = mid;
+        }
+    }
+    Ok(0.5 * (a + b))
+}
+
+/// American option price via a Cox-Ross-Rubinstein binomial tree.
+#[allow(clippy::too_many_arguments)]
+pub fn american_price(
+    right: OptionRight,
+    spot: f64,
+    strike: f64,
+    time_to_expiry: f64,
+    vol: f64,
+    rate: f64,
+    dividend_yield: f64,
+    steps: usize,
+) -> Result<f64, String> {
+    if !spot.is_finite() || spot <= 0.0 || !strike.is_finite() || strike <= 0.0 {
+        return Err("american: spot/strike must be finite and positive".into());
+    }
+    if !time_to_expiry.is_finite() || time_to_expiry < 0.0 {
+        return Err("american: time_to_expiry must be finite and >= 0".into());
+    }
+    if !vol.is_finite() || vol <= 0.0 || !rate.is_finite() || !dividend_yield.is_finite() {
+        return Err("american: invalid vol/rate/dividend".into());
+    }
+    if time_to_expiry == 0.0 {
+        return Ok(match right {
+            OptionRight::Call => (spot - strike).max(0.0),
+            OptionRight::Put => (strike - spot).max(0.0),
+        });
+    }
+    let steps = steps.max(1);
+    let dt = time_to_expiry / steps as f64;
+    let u = (vol * dt.sqrt()).exp();
+    let d = 1.0 / u;
+    let disc_r = (-rate * dt).exp();
+    let growth = ((rate - dividend_yield) * dt).exp();
+    let p = (growth - d) / (u - d);
+    if !(0.0..=1.0).contains(&p) || !p.is_finite() {
+        return Err("american: invalid risk-neutral probability (increase steps?)".into());
+    }
+    let mut values = vec![0.0f64; steps + 1];
+    for (j, v) in values.iter_mut().enumerate() {
+        let s = spot * u.powi(j as i32) * d.powi((steps - j) as i32);
+        *v = match right {
+            OptionRight::Call => (s - strike).max(0.0),
+            OptionRight::Put => (strike - s).max(0.0),
+        };
+    }
+    for i in (0..steps).rev() {
+        for j in 0..=i {
+            let cont = disc_r * (p * values[j + 1] + (1.0 - p) * values[j]);
+            let s = spot * u.powi(j as i32) * d.powi((i - j) as i32);
+            let exercise = match right {
+                OptionRight::Call => (s - strike).max(0.0),
+                OptionRight::Put => (strike - s).max(0.0),
+            };
+            values[j] = cont.max(exercise);
+        }
+    }
+    Ok(values[0])
+}
+
+/// One real option quote row for chain replay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OptionQuote {
+    pub ts_ns: i64,
+    pub symbol: String,
+    pub bid: f64,
+    pub ask: f64,
+    #[serde(default)]
+    pub underlying_price: Option<f64>,
+}
+
+/// Replay real option quotes for one position. No synthetic quotes are made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OptionQuoteReplay {
+    pub symbol: String,
+    pub quotes: usize,
+    pub first_ts_ns: i64,
+    pub last_ts_ns: i64,
+    pub last_bid: f64,
+    pub last_ask: f64,
+    pub last_mid: f64,
+    pub mid_pnl_usd: f64,
+    pub implied_vol: Option<f64>,
+    pub model_price: Option<f64>,
+    pub greeks: Option<Greeks>,
+}
+
+impl OptionPosition {
+    /// Replay quotes strictly before/at expiry. `underlying_close_at` supplies
+    /// the underlying settlement/spot series at a quote timestamp (real data).
+    pub fn replay_quotes<F>(
+        &self,
+        quotes: &[OptionQuote],
+        underlying_close_at: F,
+        rate: f64,
+        dividend_yield: f64,
+        use_american: bool,
+    ) -> Result<OptionQuoteReplay, String>
+    where
+        F: Fn(i64) -> Option<f64>,
+    {
+        self.contract.validate()?;
+        let mut rows: Vec<&OptionQuote> = quotes
+            .iter()
+            .filter(|q| q.symbol == self.contract.symbol && q.ts_ns <= self.contract.expiry_ns)
+            .collect();
+        if rows.is_empty() {
+            return Err(format!(
+                "option quotes: no real quotes for {}",
+                self.contract.symbol
+            ));
+        }
+        rows.sort_by_key(|q| q.ts_ns);
+        for q in &rows {
+            if !(q.bid.is_finite() && q.ask.is_finite() && q.bid > 0.0 && q.ask >= q.bid) {
+                return Err(format!(
+                    "option quotes: invalid bid/ask for {} at {}",
+                    q.symbol, q.ts_ns
+                ));
+            }
+        }
+        let last = *rows.last().unwrap();
+        let last_mid = (last.bid + last.ask) / 2.0;
+        let mid_pnl = (last_mid - self.avg_price) * self.contract.multiplier * self.qty;
+        let t_years =
+            ((self.contract.expiry_ns - last.ts_ns).max(0) as f64) / (365.25 * 24.0 * 3600.0 * 1e9);
+        let spot = last
+            .underlying_price
+            .or_else(|| underlying_close_at(last.ts_ns));
+        let mut iv = None;
+        let mut model = None;
+        let mut greeks = None;
+        if let Some(s) = spot {
+            if t_years > 0.0 {
+                if let Ok(v) = implied_volatility(
+                    self.contract.right,
+                    last_mid,
+                    s,
+                    self.contract.strike,
+                    t_years,
+                    rate,
+                    dividend_yield,
+                    self.contract.futures_style,
+                ) {
+                    iv = Some(v);
+                    if let Ok(g) =
+                        if use_american || self.contract.exercise_style == ExerciseStyle::American {
+                            // Use European model for Greeks; American price via tree.
+                            let price = american_price(
+                                self.contract.right,
+                                s,
+                                self.contract.strike,
+                                t_years,
+                                v,
+                                rate,
+                                dividend_yield,
+                                200,
+                            )?;
+                            black_scholes(
+                                self.contract.right,
+                                s,
+                                self.contract.strike,
+                                t_years,
+                                v,
+                                rate,
+                                dividend_yield,
+                            )
+                            .map(|mut g| {
+                                g.price = price;
+                                g
+                            })
+                        } else if self.contract.futures_style {
+                            black76(
+                                self.contract.right,
+                                s,
+                                self.contract.strike,
+                                t_years,
+                                v,
+                                rate,
+                            )
+                        } else {
+                            black_scholes(
+                                self.contract.right,
+                                s,
+                                self.contract.strike,
+                                t_years,
+                                v,
+                                rate,
+                                dividend_yield,
+                            )
+                        }
+                    {
+                        model = Some(g.price);
+                        greeks = Some(g);
+                    }
+                }
+            }
+        }
+        Ok(OptionQuoteReplay {
+            symbol: self.contract.symbol.clone(),
+            quotes: rows.len(),
+            first_ts_ns: rows.first().unwrap().ts_ns,
+            last_ts_ns: last.ts_ns,
+            last_bid: last.bid,
+            last_ask: last.ask,
+            last_mid,
+            mid_pnl_usd: mid_pnl,
+            implied_vol: iv,
+            model_price: model,
+            greeks,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +610,7 @@ mod tests {
             multiplier: 50.0,
             exercise_style: ExerciseStyle::European,
             settlement_type: SettlementType::Cash,
+            futures_style: false,
         }
     }
 
@@ -267,6 +631,82 @@ mod tests {
         assert!(put.delta < 0.0 && put.delta > -1.0);
         assert!(call.gamma > 0.0 && put.gamma > 0.0);
         assert!(call.vega > 0.0 && put.vega > 0.0);
+    }
+
+    #[test]
+    fn black76_iv_american_and_futures_flag() {
+        let f = 4000.0;
+        let strike = 4000.0;
+        let t = 0.5;
+        let vol = 0.25;
+        let r = 0.04;
+        let call = black76(OptionRight::Call, f, strike, t, vol, r).unwrap();
+        let put = black76(OptionRight::Put, f, strike, t, vol, r).unwrap();
+        let disc = (-r * t).exp();
+        assert!(((call.price - put.price) - disc * (f - strike)).abs() < 1e-6);
+        let iv =
+            implied_volatility(OptionRight::Call, call.price, f, strike, t, r, 0.0, true).unwrap();
+        assert!((iv - vol).abs() < 1e-3);
+        let eu_call = black_scholes(OptionRight::Call, 100.0, 100.0, 1.0, 0.2, 0.05, 0.0).unwrap();
+        let iv2 = implied_volatility(
+            OptionRight::Call,
+            eu_call.price,
+            100.0,
+            100.0,
+            1.0,
+            0.05,
+            0.0,
+            false,
+        )
+        .unwrap();
+        assert!((iv2 - 0.2).abs() < 1e-4);
+        let eu_put = black_scholes(OptionRight::Put, 100.0, 100.0, 1.0, 0.2, 0.05, 0.0).unwrap();
+        let am_put =
+            american_price(OptionRight::Put, 100.0, 100.0, 1.0, 0.2, 0.05, 0.0, 300).unwrap();
+        assert!(am_put >= eu_put.price - 1e-6);
+        // deep ITM American put exercises early
+        let eu_deep = black_scholes(OptionRight::Put, 50.0, 100.0, 1.0, 0.2, 0.05, 0.0).unwrap();
+        let am_deep =
+            american_price(OptionRight::Put, 50.0, 100.0, 1.0, 0.2, 0.05, 0.0, 300).unwrap();
+        assert!(am_deep > eu_deep.price);
+        let c = OptionContract {
+            futures_style: true,
+            ..contract(OptionRight::Call, 4000.0)
+        };
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn option_quote_replay_uses_real_quotes_and_iv() {
+        let mut c = contract(OptionRight::Call, 4020.0);
+        c.expiry_ns = 1_702_000_000_000_000_000;
+        let pos = OptionPosition::new(c, 1.0, 20.0).unwrap();
+        let quotes = vec![
+            OptionQuote {
+                ts_ns: 1_700_000_000_000_000_000,
+                symbol: "ES".into(),
+                bid: 10.0,
+                ask: 12.0,
+                underlying_price: Some(4000.0),
+            },
+            OptionQuote {
+                ts_ns: 1_700_000_100_000_000_000,
+                symbol: "ES".into(),
+                bid: 24.0,
+                ask: 26.0,
+                underlying_price: Some(4020.0),
+            },
+        ];
+        let rep = pos
+            .replay_quotes(&quotes, |_| None, 0.04, 0.0, false)
+            .unwrap();
+        assert_eq!(rep.quotes, 2);
+        assert_eq!(rep.last_mid, 25.0);
+        assert_eq!(rep.mid_pnl_usd, (25.0 - 20.0) * 50.0);
+        assert!(rep.implied_vol.unwrap() > 0.0);
+        assert!(rep.greeks.is_some());
+        let empty = pos.replay_quotes(&[], |_| None, 0.04, 0.0, false);
+        assert!(empty.is_err());
     }
 
     #[test]

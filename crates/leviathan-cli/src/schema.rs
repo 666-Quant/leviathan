@@ -195,6 +195,28 @@ pub fn schema_for(kind: &str) -> Result<Value, String> {
             "type": "object",
             "required": ["positions"],
             "properties": {
+                "pricing": {
+                    "type": "object",
+                    "properties": {
+                        "rate": {"type": "number"},
+                        "dividend_yield": {"type": "number"},
+                        "use_american": {"type": "boolean"}
+                    }
+                },
+                "quotes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["ts_ns", "symbol", "bid", "ask"],
+                        "properties": {
+                            "ts_ns": {"type": "integer"},
+                            "symbol": {"type": "string"},
+                            "bid": {"type": "number"},
+                            "ask": {"type": "number"},
+                            "underlying_price": {"type": ["number", "null"]}
+                        }
+                    }
+                },
                 "positions": {
                     "type": "array",
                     "items": {
@@ -212,7 +234,8 @@ pub fn schema_for(kind: &str) -> Result<Value, String> {
                                     "right": {"enum": ["call", "put"]},
                                     "multiplier": {"type": "number", "exclusiveMinimum": 0},
                                     "exercise_style": {"enum": ["european", "american"]},
-                                    "settlement_type": {"enum": ["cash", "physical"]}
+                                    "settlement_type": {"enum": ["cash", "physical"]},
+                                    "futures_style": {"type": "boolean"}
                                 }
                             },
                             "qty": {"type": "number"},

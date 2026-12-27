@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use leviathan_core::{
     py_round, run_bar_engine, run_tick_engine, BitSet, EngineConfig, EngineOutput, ExecutionMode,
-    Instrument, SignalBits, SymbolInput, Tick,
+    Instrument, L2BarSnapshot, SignalBits, SymbolInput, Tick,
 };
 use leviathan_data::cache::{cache_enabled, default_cache_dir, SourceFingerprint};
 use leviathan_data::scid::ScidFile;
@@ -134,49 +134,159 @@ fn load_one(
     }
 }
 
-/// Aggregate raw `.scid` records into timeframe buckets whose timestamps are
-/// bucket starts (required by the tick execution engine, which buckets ticks by
-/// `ts_ns / timeframe * timeframe` and compares to bar timestamps).
-fn aggregate_bars_for_tick(bars: &BarColumns, tf_ns: i64) -> Result<BarColumns, String> {
+/// Build tick-mode bars from raw `.scid` records exactly like the legacy
+/// `sierra::load_l1_rows_core` contract: valid quotes (high > low, spread >= 1
+/// tick) build mid-price OHLC per bucket while all valid records accumulate
+/// volume/buy/sell/trade counts. Bucket timestamps are bucket starts.
+pub(crate) fn load_scid_tick_bars_legacy(
+    path: &Path,
+    start_row: usize,
+    limit: Option<usize>,
+    tf_ns: i64,
+    tick: f64,
+) -> Result<BarColumns, String> {
     if tf_ns <= 0 {
         return Err("tick aggregation: timeframe must be positive".into());
     }
-    let n = bars.len();
-    if n == 0 {
-        return Err("tick aggregation: empty bars".into());
-    }
+    const DAY_NS: i64 = 86_400_000_000_000;
     let mut out = BarColumns::default();
-    let mut i = 0usize;
-    while i < n {
-        let bucket = bars.ts[i].div_euclid(tf_ns) * tf_ns;
-        let mut j = i + 1;
-        while j < n && bars.ts[j].div_euclid(tf_ns) * tf_ns == bucket {
-            j += 1;
+    let mut cur_bucket: Option<i64> = None;
+    let mut cur_day: Option<i64> = None;
+    let mut quote: Option<(f64, f64, f64, f64)> = None; // (bid, ask, high_mid, low_mid)
+    let mut vol = 0.0f64;
+    let mut buyv = 0.0f64;
+    let mut sellv = 0.0f64;
+    let mut tcount = 0.0f64;
+    let mut notional = 0.0f64;
+    let mut prev_close: Option<f64> = None;
+    let flush = |bucket: i64,
+                 quote: &Option<(f64, f64, f64, f64)>,
+                 vol: f64,
+                 buyv: f64,
+                 sellv: f64,
+                 tcount: f64,
+                 notional: f64,
+                 prev_close: &mut Option<f64>,
+                 out: &mut BarColumns|
+     -> Result<(), String> {
+        let Some((bid, ask, hi_mid, lo_mid)) = *quote else {
+            return Ok(());
+        };
+        let mid = (bid + ask) / 2.0;
+        let close = mid;
+        let open = prev_close.unwrap_or(close);
+        let high = open.max(close).max(hi_mid);
+        let low = open.min(close).min(lo_mid);
+        if !(open > 0.0
+            && open.is_finite()
+            && high > 0.0
+            && high.is_finite()
+            && low > 0.0
+            && low.is_finite()
+            && close > 0.0
+            && close.is_finite())
+        {
+            return Err(format!("invalid L1 feature bars at ts {bucket}"));
         }
-        let mut high = f64::NEG_INFINITY;
-        let mut low = f64::INFINITY;
-        let mut vol = 0.0;
-        let mut buy = 0.0;
-        let mut sell = 0.0;
-        let mut ntr = 0.0;
-        for k in i..j {
-            high = high.max(bars.high[k]);
-            low = low.min(bars.low[k]);
-            vol += bars.volume[k];
-            buy += bars.buy_vol[k];
-            sell += bars.sell_vol[k];
-            ntr += bars.num_trades[k];
-        }
+        let vwap = if vol != 0.0 && notional.is_finite() {
+            notional / vol
+        } else {
+            mid
+        };
+        let _ = vwap;
         out.ts.push(bucket);
-        out.open.push(bars.open[i]);
+        out.open.push(open);
         out.high.push(high);
         out.low.push(low);
-        out.close.push(bars.close[j - 1]);
-        out.volume.push(vol);
-        out.buy_vol.push(buy);
-        out.sell_vol.push(sell);
-        out.num_trades.push(ntr);
-        i = j;
+        out.close.push(close);
+        out.volume.push(if vol.is_finite() { vol } else { 0.0 });
+        out.buy_vol.push(if buyv.is_finite() { buyv } else { 0.0 });
+        out.sell_vol
+            .push(if sellv.is_finite() { sellv } else { 0.0 });
+        out.num_trades.push(tcount);
+        *prev_close = Some(close);
+        Ok(())
+    };
+    leviathan_data::scid::stream_scid(path, start_row, limit, |idx, rec| {
+        let ts_ns = rec.ts_ns;
+        if ts_ns <= 0 {
+            return Err(format!("L1 tick: non-positive timestamp at record {idx}"));
+        }
+        let vol_rec = {
+            let total = rec.total_vol as f64;
+            if total > 0.0 {
+                total
+            } else {
+                rec.bid_vol as f64 + rec.ask_vol as f64
+            }
+        };
+        let price = rec.close;
+        if !price.is_finite() || price <= 0.0 || !vol_rec.is_finite() || vol_rec <= 0.0 {
+            return Ok(());
+        }
+        let bucket = ts_ns.div_euclid(tf_ns) * tf_ns;
+        let day_bucket = ts_ns.div_euclid(DAY_NS);
+        if cur_bucket != Some(bucket) {
+            if let Some(prev_bucket) = cur_bucket {
+                flush(
+                    prev_bucket,
+                    &quote,
+                    vol,
+                    buyv,
+                    sellv,
+                    tcount,
+                    notional,
+                    &mut prev_close,
+                    &mut out,
+                )?;
+            }
+            if cur_day != Some(day_bucket) {
+                cur_day = Some(day_bucket);
+                prev_close = None;
+            }
+            cur_bucket = Some(bucket);
+            quote = None;
+            vol = 0.0;
+            buyv = 0.0;
+            sellv = 0.0;
+            tcount = 0.0;
+            notional = 0.0;
+        }
+        vol += vol_rec;
+        buyv += rec.ask_vol as f64;
+        sellv += rec.bid_vol as f64;
+        tcount += 1.0;
+        notional += price * vol_rec;
+        let low = rec.low;
+        let high = rec.high;
+        if low.is_finite() && high.is_finite() && low > 0.0 && high > 0.0 && high > low {
+            let spread = ((high - low) / tick).round();
+            if spread >= 1.0 {
+                let m = (low + high) / 2.0;
+                let (hi_mid, lo_mid) = match quote {
+                    Some((_, _, h, l)) => (m.max(h), m.min(l)),
+                    None => (m, m),
+                };
+                quote = Some((low, high, hi_mid, lo_mid));
+            }
+        }
+        Ok(())
+    })?;
+    if let Some(prev_bucket) = cur_bucket {
+        flush(
+            prev_bucket,
+            &quote,
+            vol,
+            buyv,
+            sellv,
+            tcount,
+            notional,
+            &mut prev_close,
+            &mut out,
+        )?;
+    }
+    if out.is_empty() {
+        return Err("No valid L1 bars could be built from .scid".into());
     }
     Ok(out)
 }
@@ -342,12 +452,13 @@ fn eval_mask_or_zero(
     }
 }
 
-fn build_all_masks(
+type FeatureTables = Vec<BTreeMap<String, Vec<f64>>>;
+
+fn requested_features(
     spec: &StrategySpec,
     rules: &CompiledRules,
-    data: &LoadedData,
-) -> Result<Vec<Masks>, String> {
-    let params = spec.numeric_params();
+    params: &BTreeMap<String, f64>,
+) -> Vec<String> {
     let mut requested: Vec<String> = Vec::new();
     for f in &spec.features {
         requested.push(f.name().to_string());
@@ -367,15 +478,40 @@ fn build_all_masks(
             }
         }
     }
-    let mut all = Vec::with_capacity(data.bars.len());
+    requested
+}
+
+fn build_feature_tables(
+    spec: &StrategySpec,
+    rules: &CompiledRules,
+    data: &LoadedData,
+) -> Result<FeatureTables, String> {
+    let params = spec.numeric_params();
+    let requested = requested_features(spec, rules, &params);
+    let mut tables = Vec::with_capacity(data.bars.len());
     for (si, bars) in data.bars.iter().enumerate() {
-        let table = compute_features(bars, &data.extras[si], &requested)?;
-        let n = bars.len();
+        tables.push(compute_features(bars, &data.extras[si], &requested)?);
+    }
+    Ok(tables)
+}
+
+fn masks_with_params(
+    rules: &CompiledRules,
+    tables: &FeatureTables,
+    params: &BTreeMap<String, f64>,
+) -> Result<Vec<Masks>, String> {
+    let mut all = Vec::with_capacity(tables.len());
+    for table in tables {
+        let n = table
+            .get("close")
+            .map(|c| c.len())
+            .or_else(|| table.values().next().map(|c| c.len()))
+            .unwrap_or(0);
         all.push(Masks {
-            le: eval_mask_or_zero(&rules.long_entry, &table, &params, n)?,
-            lx: eval_mask_or_zero(&rules.long_exit, &table, &params, n)?,
-            se: eval_mask_or_zero(&rules.short_entry, &table, &params, n)?,
-            sx: eval_mask_or_zero(&rules.short_exit, &table, &params, n)?,
+            le: eval_mask_or_zero(&rules.long_entry, table, params, n)?,
+            lx: eval_mask_or_zero(&rules.long_exit, table, params, n)?,
+            se: eval_mask_or_zero(&rules.short_entry, table, params, n)?,
+            sx: eval_mask_or_zero(&rules.short_exit, table, params, n)?,
         });
     }
     Ok(all)
@@ -413,6 +549,7 @@ fn build_engine_config(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_bar_slice(
     bars: &[BarColumns],
     masks: &[Masks],
@@ -420,6 +557,9 @@ fn run_bar_slice(
     cfg: &EngineConfig,
     start: usize,
     end: usize,
+    l2: Option<&[L2BarSnapshot]>,
+    l2_liquidity_consumption: bool,
+    l2_queue_position: bool,
 ) -> Result<EngineOutput, String> {
     if end <= start {
         return Err("empty bar slice".into());
@@ -428,14 +568,26 @@ fn run_bar_slice(
     let mut inputs = Vec::with_capacity(bars.len());
     for si in 0..bars.len() {
         let b = &bars[si];
-        inputs.push(SymbolInput::new(
+        let mut input = SymbolInput::new(
             instruments[si].clone(),
             &b.open[start..end],
             &b.high[start..end],
             &b.low[start..end],
             &b.close[start..end],
             signals_for(&masks[si], start, end),
-        ));
+        );
+        if si == 0 {
+            if let Some(snaps) = l2 {
+                if snaps.len() >= end - start {
+                    input = input.with_l2(
+                        &snaps[..end - start],
+                        l2_liquidity_consumption,
+                        l2_queue_position,
+                    );
+                }
+            }
+        }
+        inputs.push(input);
     }
     run_bar_engine(ts, inputs, cfg)
 }
@@ -478,6 +630,7 @@ fn run_one(
     mode: ExecutionMode,
     tf_ns: i64,
     collect_series: bool,
+    l2_snapshots: Option<&[L2BarSnapshot]>,
 ) -> Result<EngineOutput, String> {
     let cfg = build_engine_config(
         spec,
@@ -491,7 +644,17 @@ fn run_one(
     match mode {
         ExecutionMode::Bar | ExecutionMode::L2 => {
             let n = data.ts.len();
-            run_bar_slice(&data.bars, masks, instruments, &cfg, 0, n)
+            run_bar_slice(
+                &data.bars,
+                masks,
+                instruments,
+                &cfg,
+                0,
+                n,
+                l2_snapshots,
+                args.liquidity_consumption,
+                args.queue_position,
+            )
         }
         ExecutionMode::Tick => {
             if data.bars.len() != 1 {
@@ -819,12 +982,15 @@ struct FoldEval {
     test_pnls: Vec<f64>,
     test_start_bar: usize,
     test_end_bar: usize,
+    selected_params: Option<BTreeMap<String, f64>>,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn execute_walk_forward(
     spec: &StrategySpec,
     args: &RunArgs,
+    rules: &CompiledRules,
+    tables: &FeatureTables,
     data: &LoadedData,
     masks: &[Masks],
     instruments: &[Instrument],
@@ -833,6 +999,7 @@ fn execute_walk_forward(
     fee_multiplier: f64,
     slippage_ticks: i64,
     mode: ExecutionMode,
+    l2_snapshots: Option<&[L2BarSnapshot]>,
 ) -> Result<Option<Value>, String> {
     let Some(wf) = &spec.validation.walk_forward else {
         return Ok(None);
@@ -849,6 +1016,70 @@ fn execute_walk_forward(
             "note": "insufficient days for walk-forward folds",
         })));
     }
+    let mut grid_configs: Vec<(BTreeMap<String, f64>, Vec<Masks>)> = Vec::new();
+    let using_grid = wf
+        .param_grid
+        .as_ref()
+        .map(|g| !g.is_empty())
+        .unwrap_or(false);
+    if using_grid {
+        let grid = wf.param_grid.as_ref().unwrap();
+        let keys: Vec<&String> = grid.keys().collect();
+        let mut combos: Vec<Vec<Value>> = vec![Vec::new()];
+        for key in &keys {
+            let vals = &grid[*key];
+            let mut next = Vec::new();
+            for base in &combos {
+                for v in vals {
+                    let mut c = base.clone();
+                    c.push(v.clone());
+                    next.push(c);
+                }
+            }
+            combos = next;
+            if combos.len() > 5000 {
+                return Err("walk_forward param_grid expands to more than 5000 configs".into());
+            }
+        }
+        let base_params = spec.numeric_params();
+        for combo in combos {
+            let mut params = base_params.clone();
+            for (key, val) in keys.iter().zip(combo.iter()) {
+                let x = match val {
+                    Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                    Value::Bool(b) => {
+                        if *b {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    Value::String(sv) => sv.parse::<f64>().unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                params.insert((*key).clone(), x);
+            }
+            let m = masks_with_params(rules, tables, &params)?;
+            grid_configs.push((params, m));
+        }
+    }
+    let objective = spec
+        .validation
+        .objective
+        .as_deref()
+        .unwrap_or("net_sharpe")
+        .to_string();
+    let objective_value = |m: &Metrics| -> f64 {
+        match objective.as_str() {
+            "net_return_pct" => m.net_return_pct,
+            "profit_factor" => m.profit_factor.unwrap_or(f64::NAN),
+            "calmar" => m.calmar.unwrap_or(f64::NAN),
+            "expectancy_usd" => m.expectancy_usd.unwrap_or(f64::NAN),
+            "win_rate" => m.win_rate.unwrap_or(f64::NAN),
+            "max_drawdown_pct" => -m.max_drawdown_pct,
+            _ => m.net_sharpe.unwrap_or(f64::NAN),
+        }
+    };
     let run_fold = |fold: &leviathan_metrics::WalkForwardFold| -> Result<FoldEval, String> {
         let train_start_bar = day_start_idx[fold.train_start];
         let train_end_bar = day_start_idx[fold.train_end];
@@ -867,21 +1098,65 @@ fn execute_walk_forward(
             mode,
             false,
         )?;
+        let test_snaps = l2_snapshots.map(|s| &s[test_start_bar..test_end_bar]);
+        let train_snaps = l2_snapshots.map(|s| &s[train_start_bar..train_end_bar]);
+        let (test_masks, train_metrics, selected_params) = if using_grid {
+            let mut best_idx = 0usize;
+            let mut best_val = f64::NEG_INFINITY;
+            let mut best_metrics: Option<Metrics> = None;
+            for (ci, (_params, gm)) in grid_configs.iter().enumerate() {
+                let out = run_bar_slice(
+                    &data.bars,
+                    gm,
+                    instruments,
+                    &test_cfg,
+                    train_start_bar,
+                    train_end_bar,
+                    train_snaps,
+                    args.liquidity_consumption,
+                    args.queue_position,
+                )?;
+                let bundle =
+                    compute_bundle(&out, &data.ts[train_start_bar..train_end_bar], spec, true);
+                let val = objective_value(&bundle.metrics);
+                if best_metrics.is_none() || (val.is_finite() && val > best_val) {
+                    best_val = val;
+                    best_idx = ci;
+                    best_metrics = Some(bundle.metrics);
+                }
+            }
+            let (params, gm) = &grid_configs[best_idx];
+            (gm.as_slice(), best_metrics.unwrap(), Some(params.clone()))
+        } else {
+            let train_out = run_bar_slice(
+                &data.bars,
+                masks,
+                instruments,
+                &test_cfg,
+                train_start_bar,
+                train_end_bar,
+                train_snaps,
+                args.liquidity_consumption,
+                args.queue_position,
+            )?;
+            let fold_train = compute_bundle(
+                &train_out,
+                &data.ts[train_start_bar..train_end_bar],
+                spec,
+                true,
+            );
+            (masks, fold_train.metrics, None)
+        };
         let test_out = run_bar_slice(
             &data.bars,
-            masks,
+            test_masks,
             instruments,
             &test_cfg,
             test_start_bar,
             test_end_bar,
-        )?;
-        let train_out = run_bar_slice(
-            &data.bars,
-            masks,
-            instruments,
-            &test_cfg,
-            train_start_bar,
-            train_end_bar,
+            test_snaps,
+            args.liquidity_consumption,
+            args.queue_position,
         )?;
         let fold_test = compute_bundle(
             &test_out,
@@ -889,20 +1164,15 @@ fn execute_walk_forward(
             spec,
             true,
         );
-        let fold_train = compute_bundle(
-            &train_out,
-            &data.ts[train_start_bar..train_end_bar],
-            spec,
-            true,
-        );
         Ok(FoldEval {
             fold: *fold,
-            train_metrics: fold_train.metrics,
+            train_metrics,
             test_metrics: fold_test.metrics,
             test_eq_norm: fold_test.eq_norm,
             test_pnls: test_out.trades.iter().map(|t| t.pnl_usd).collect(),
             test_start_bar,
             test_end_bar,
+            selected_params,
         })
     };
     let raw: Vec<Result<FoldEval, String>> = {
@@ -951,6 +1221,7 @@ fn execute_walk_forward(
             "test_bars": v.test_end_bar - v.test_start_bar,
             "train_metrics": v.train_metrics,
             "test_metrics": v.test_metrics,
+            "selected_params": v.selected_params,
         }));
     }
     let combined_metrics = if combined_eq.is_empty() {
@@ -964,7 +1235,7 @@ fn execute_walk_forward(
         "windows": wf.windows,
         "min_train_frac": wf.min_train_frac,
         "objective": spec.validation.objective,
-        "selection_source": "fixed_params",
+        "selection_source": if using_grid { "train_fold_grid" } else { "fixed_params" },
         "folds": folds_json,
         "combined_oos_metrics": combined_metrics,
     })))
@@ -1025,6 +1296,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
 
     // ---- L2 mode replay/features ----
     let mut extras = data.extras.clone();
+    let mut l2_snapshots: Option<Vec<L2BarSnapshot>> = None;
     let mut loaded = LoadedData {
         ts: data.ts.clone(),
         bars: data.bars.clone(),
@@ -1043,7 +1315,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
             return Err((3, "L2 mode currently supports exactly one symbol".into()));
         }
         let tick = instruments[0].tick_size;
-        let l2_cols = crate::l2::replay_depth_features(
+        let (l2_cols, l2_snaps) = crate::l2::replay_depth_features(
             depth_path,
             &loaded.ts,
             tf_ns,
@@ -1057,6 +1329,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
             extras[0].insert(k, v);
         }
         loaded.extras = extras;
+        l2_snapshots = Some(l2_snaps);
     }
 
     if mode == ExecutionMode::Tick && !args.dry_run {
@@ -1071,7 +1344,20 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
         if ext != "scid" {
             return Err((3, "tick execution requires a .scid data file".into()));
         }
-        loaded.bars[0] = aggregate_bars_for_tick(&loaded.bars[0], tf_ns).map_err(|e| (3, e))?;
+        let start_row = args.start.unwrap_or(spec.backtest.start);
+        let limit = if let Some(l) = args.limit {
+            Some(l)
+        } else {
+            spec.backtest.end.map(|e| e.saturating_sub(start_row))
+        };
+        loaded.bars[0] = load_scid_tick_bars_legacy(
+            &args.data[0],
+            start_row,
+            limit,
+            tf_ns,
+            instruments[0].tick_size,
+        )
+        .map_err(|e| (3, e))?;
         loaded.ts = loaded.bars[0].ts.clone();
         loaded.bars[0]
             .validate(&format!("{} [tick bars]", spec.symbols[0]))
@@ -1080,7 +1366,9 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
 
     // ---- features + signals ----
     let t1 = Instant::now();
-    let masks = build_all_masks(&spec, &rules, &loaded).map_err(|e| (3, e))?;
+    let feature_tables = build_feature_tables(&spec, &rules, &loaded).map_err(|e| (3, e))?;
+    let masks =
+        masks_with_params(&rules, &feature_tables, &spec.numeric_params()).map_err(|e| (3, e))?;
     let features_ms = t1.elapsed().as_secs_f64() * 1000.0;
     log.log(
         "features",
@@ -1127,6 +1415,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
         mode,
         tf_ns,
         true,
+        l2_snapshots.as_deref(),
     )
     .map_err(|e| (4, e))?;
     let sim_ms = t2.elapsed().as_secs_f64() * 1000.0;
@@ -1211,6 +1500,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
                 mode,
                 tf_ns,
                 false,
+                l2_snapshots.as_deref(),
             )
             .map_err(|e| (4, e))?;
             let s_bundle = compute_bundle(&s_out, &loaded.ts, &spec, full_sample);
@@ -1248,6 +1538,8 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
             let wf = execute_walk_forward(
                 &spec,
                 args,
+                &rules,
+                &feature_tables,
                 &loaded,
                 &masks,
                 &instruments,
@@ -1256,6 +1548,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
                 1.0,
                 base_slip,
                 mode,
+                l2_snapshots.as_deref(),
             )
             .map_err(|e| (4, e))?;
             wf_json = wf.unwrap_or(Value::Null);
@@ -1369,7 +1662,8 @@ fn run_options_mode(
     let options_path = args.options.as_ref().ok_or_else(|| {
         (
             3,
-            "execution.mode=options requires --options <real option positions JSON>".to_string(),
+            "execution.mode=options requires --options <real option positions/quote JSON>"
+                .to_string(),
         )
     })?;
     let text = fs::read_to_string(options_path)
@@ -1406,18 +1700,43 @@ fn run_options_mode(
                 .map_err(|e| (3, e))?,
         );
     }
+    let quotes: Vec<leviathan_core::options::OptionQuote> = match value.get("quotes") {
+        Some(q) => {
+            serde_json::from_value(q.clone()).map_err(|e| (3, format!("options quotes: {e}")))?
+        }
+        None => Vec::new(),
+    };
+    let pricing = value.get("pricing").cloned().unwrap_or(Value::Null);
+    let rate = pricing.get("rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let dividend_yield = pricing
+        .get("dividend_yield")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let use_american = pricing
+        .get("use_american")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let data = load_data(args, spec).map_err(|e| (3, e))?;
-    let settlement_price = data.bars[0]
-        .close
+    let bar_ts = data.ts.clone();
+    let bar_close = data.bars[0].close.clone();
+    let underlying_close_at = |ts_ns: i64| -> Option<f64> {
+        let idx = bar_ts.partition_point(|&t| t <= ts_ns);
+        if idx == 0 {
+            None
+        } else {
+            Some(bar_close[idx - 1])
+        }
+    };
+    let settlement_price = bar_close
         .last()
         .copied()
         .ok_or_else(|| (3, "empty underlying data".to_string()))?;
     let mut rows = Vec::new();
-    let mut total_pnl = 0.0;
+    let mut total_pnl = 0.0f64;
+    let mut total_mid_pnl = 0.0f64;
+    let mut quotes_mode = false;
     for pos in &positions {
-        let pnl = pos.expiry_pnl(settlement_price);
-        total_pnl += pnl;
-        rows.push(json!({
+        let mut row = json!({
             "symbol": pos.contract.symbol,
             "underlying": pos.contract.underlying,
             "strike": pos.contract.strike,
@@ -1426,8 +1745,35 @@ fn run_options_mode(
             "avg_price": pos.avg_price,
             "settlement_price": settlement_price,
             "intrinsic": pos.contract.intrinsic(settlement_price),
-            "pnl_usd": py_round(pnl, 6),
-        }));
+            "pnl_usd": py_round(pos.expiry_pnl(settlement_price), 6),
+        });
+        if !quotes.is_empty() {
+            quotes_mode = true;
+            let rep = pos
+                .replay_quotes(
+                    &quotes,
+                    underlying_close_at,
+                    rate,
+                    dividend_yield,
+                    use_american,
+                )
+                .map_err(|e| (3, e))?;
+            total_mid_pnl += rep.mid_pnl_usd;
+            row["quote_replay"] = json!({
+                "quotes": rep.quotes,
+                "first_ts_ns": rep.first_ts_ns,
+                "last_ts_ns": rep.last_ts_ns,
+                "last_bid": rep.last_bid,
+                "last_ask": rep.last_ask,
+                "last_mid": py_round(rep.last_mid, 6),
+                "mid_pnl_usd": py_round(rep.mid_pnl_usd, 6),
+                "implied_vol": rep.implied_vol.map(|v| py_round(v, 6)),
+                "model_price": rep.model_price.map(|v| py_round(v, 6)),
+                "greeks": rep.greeks,
+            });
+        }
+        total_pnl += pos.expiry_pnl(settlement_price);
+        rows.push(row);
     }
     let result = json!({
         "engine": "leviathan",
@@ -1436,9 +1782,11 @@ fn run_options_mode(
         "spec_hash": spec.spec_hash(),
         "backend": "leviathan",
         "execution": "options",
+        "quotes_mode": quotes_mode,
         "settlement_underlying_price": settlement_price,
         "positions": rows,
         "total_pnl_usd": py_round(total_pnl, 6),
+        "total_mid_pnl_usd": if quotes_mode { Some(py_round(total_mid_pnl, 6)) } else { None },
         "data_fingerprint": data.fingerprint,
     });
     if let Some(out_dir) = &args.out {
@@ -1455,7 +1803,11 @@ fn run_options_mode(
     }
     log.log(
         "options",
-        &format!("positions={} total_pnl={total_pnl:.2}", positions.len()),
+        &format!(
+            "positions={} quotes_mode={} total_pnl={total_pnl:.2}",
+            positions.len(),
+            quotes_mode
+        ),
     );
     Ok(0)
 }

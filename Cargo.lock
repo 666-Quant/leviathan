@@ -575,6 +575,7 @@ dependencies = [
  "chrono",
  "leviathan-core",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

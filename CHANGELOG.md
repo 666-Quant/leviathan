@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Added / fixed
+
+- Real-data tick parity: legacy-compatible `.scid` tick bar aggregation (mid
+  OHLC per bucket) and optional real `MESZ24-CME.scid` first-20k-record test
+  matching `rust-ticks` on 3,705/3,705 trades + metrics, plus a portable
+  synthetic tick golden fixture (11 trades).
+- Metrics parity tests vs desk oracle for bar/tick real data; DSR and PBO/CSCV
+  aligned with `validate.py` and covered by golden `validation_stats.json`.
+- Walk-forward train-fold parameter-grid selection (`walk_forward.param_grid`,
+  `selection_source = train_fold_grid`, `selected_params` per fold).
+- L2 execution wiring: per-bar top-10 book snapshots, depth-VWAP market fills,
+  `--liquidity-consumption` rejection when depth is insufficient, and
+  snapshot-level `--queue-position` liquidity gate for bracket targets.
+- Options: Black-76 futures-style pricing, American CRR tree, implied-vol
+  solver, real quote replay with IV/Greeks/mid-PnL (`quotes` + `pricing`).
+- Tick benchmark mode (`leviathan bench --mode tick`); fuzz targets in `fuzz/`.
+- `orderflow-backtest` adapter supports `ORDERFLOW_STAGE2_BACKEND=leviathan`
+  via ctx-to-Parquet/spec bridge with legacy-compatible return schema.
+
 ## [0.1.0] — 2026-12-27
 
 Initial public release.

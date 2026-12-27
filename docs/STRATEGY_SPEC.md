@@ -101,6 +101,21 @@ L2 example:
 }
 ```
 
+## Walk-forward parameter grid
+
+`validation.walk_forward.param_grid` is an optional object mapping param names
+to arrays of candidate values (numbers, bools or numeric strings). Example:
+
+```json
+{"windows": 4, "anchored": false, "min_train_frac": 0.5,
+ "param_grid": {"thr": [0.3, 0.5, 0.7], "stop_ticks": [10, 20]}}
+```
+
+Each combination overrides `spec.params`, re-evaluates the rule bytecode on the
+cached feature tables (features are params-independent), and is scored on the
+train slice with `validation.objective`; the selected combination is tested on
+the fold test slice. Expanded grid is capped at 5000 configs.
+
 ## Determinism
 
 Same spec + same data + same Leviathan version yields bit-identical `trades` and

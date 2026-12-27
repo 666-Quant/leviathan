@@ -20,5 +20,6 @@ pub use engine::{
     run_bar_engine, EngineConfig, EngineOutput, ExecutionMode, ExitReason, Sizing, SymbolInput,
     Trade,
 };
+pub use l2::{L2BarSnapshot, L2Level};
 pub use tick::{run_tick_engine, Tick};
 pub use types::{money_round, py_round, round_bar_value, round_tick, Instrument, Money, Px};
