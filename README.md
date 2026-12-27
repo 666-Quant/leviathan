@@ -16,7 +16,7 @@ PBO/CSCV.
 
 - **Repo:** `666-Quant/leviathan`
 - **Binary:** `leviathan`
-- **Crates:** `leviathan-core`, `leviathan-data`, `leviathan-strategy`, `leviathan-metrics`, `leviathan-cli`, `leviathan-ffi`
+- **Crates:** `leviathan-core`, `leviathan-data`, `leviathan-strategy`, `leviathan-metrics`, `leviathan-cli`, `leviathan-ffi`, `leviathan-bridge`
 - **License:** MIT (copyright 2026 666-Quant; see `LICENSE` and `THIRD_PARTY_NOTICES.md`)
 - **Version:** `0.1.0`
 
