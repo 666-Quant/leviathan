@@ -63,3 +63,21 @@ legacy `stage2-rs` / Leviathan).
   of Leviathan after dual-run validation against the clean oracle.
 - No engine behavior beyond the documented clean contract was changed to hide
   the difference.
+
+## Extended real dual-run matrix (2026-12-27, Leviathan v0.2.0)
+
+All runs compare `leviathan run` via the desk adapter against the clean
+canonical oracle (`stage2_exact` with the closed-quantity fix), using real cached
+MNQ 5s feature bars, bar mode, latency 2 ms, slippage 1 tick, fees 0.94 USD/side,
+stop 16 / target 32 ticks, fixed 1 contract, 100k USD init cash:
+
+| Strategy | Data | Bars | Trades (both) | Trade-by-trade | Max equity abs diff |
+|---|---|---:|---:|---|---:|
+| `2026-12-26-mnq5s-pure-bar-momentum` (`wick_frac=0.55,min_range=0.5,min_volume=80,min_trades=5,max_spread=2`) | MNQH27-CME 5s | 304,024 | 4,073 | exact | 1.46e-11 |
+| `2026-12-26-mnq5s-pure-bar-reversal` (`wick_frac=0.55,min_range=0.5,min_volume=80,max_spread=2`) | MNQH27-CME 5s | 304,024 | 5,454 | exact | 1.46e-11 |
+| `2026-12-26-mnq5s-pure-bar-momentum` (same params) | MNQZ26-CME 5s | 1,177,834 | 61,673 | exact | 1.46e-11 |
+
+All three runs have identical trade lists, metrics and ending equity (the only
+equity difference is normalized-parquet round-trip ~1.5e-11). The removed
+Nautilus v2 bridge diverged on the first case at trade #69; the clean canonical
+oracle and Leviathan agree across all three real slices.
