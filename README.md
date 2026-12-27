@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="assets/banner.png" alt="Leviathan — deterministic, ultra-fast pure-Rust Stage 2 engine" width="100%">
+</div>
+
 # Leviathan
 
 **Leviathan — deterministic, ultra-fast, pure-Rust execution / Stage 2 backtest engine.**
