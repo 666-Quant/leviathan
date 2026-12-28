@@ -109,12 +109,60 @@ LEVIATHAN_REAL_OPTIONS_BARS=/path/btcusdt_1s.parquet \
 cargo test -p leviathan-cli --test golden_cli real_binance_options
 ```
 
+## 3. Real CME Globex validation (ESZ5)
+
+Date: 2026-12-28. Web research located CME's official DataMine `Market Depth`
+FIX sample files (e.g. `xcme_md_es_fut_20130715-r-00020.gz`,
+`xcme_md_es_fut_20200312-r-00348.gz`) on the CME Group Client Systems Wiki,
+but `cmegroup.com` returns HTTP 403 ("IP address is blocked due to suspected
+web scraping activity") for scripted downloads from this host, so public
+Databento GLBX.MDP3 free samples of real CME Globex data were used instead
+(no API key). Raw CME files are **not** committed.
+
+### Sources
+
+- L2: `https://hist.databento.com/v0/dataset/sample/download/glbx.mdp3/mbp-10?sample_type=futures`
+  (real ESZ5 MBP-10 snapshots, 2025-09-22 00:00–00:10 UTC; top-10 real
+  bid/ask levels converted to `.depth` commands, price ×100 with
+  `--price-multiplier 0.01`; 237,447 depth records).
+- Bars: `https://hist.databento.com/v0/dataset/sample/download/glbx.mdp3/ohlcv-1s?sample_type=futures`
+  (262 real ESZ5 1s OHLCV bars over the same window).
+- Options:
+  `https://hist.databento.com/v0/dataset/sample/download/glbx.mdp3/mbp-1?sample_type=options`
+  — 4 real ESZ5 contracts (`C6700`, `P6700`, `C6800`, `P6600`), 194 quote
+  rows, expiry assumed 2025-12-19T14:30:00Z, multiplier 50, futures-style
+  European (cash) settlement, rate 4%.
+- SHA-256:
+  - derived `.depth`: `2bc7bc658b6c253f213f1c986b2f4eb2204905b5b122d1c09c60a0eeef7c9f0d`
+  - ESZ5 1s bars parquet: `f2232e6ff73801a106ffcaf6552faf6e278706c559966464f870366be5080582`
+  - options JSON: `6c5e15724f6bc80c0302b601c1a96e940dc36082f4f1ecfe4d635fe620ece336`
+
+### Results
+
+- L2 `.depth` replay: 237,447 records → 262 1s bars, 49 trades, equity
+  `98,992.50`, net PnL `-1,007.50`, verdict PASS; same 49 trades / equity with
+  `--liquidity-consumption --queue-position`.
+- Options quote replay: `quotes_mode=true`; IV `0.131255`–`0.150197`, model
+  price matches real quote mid within `1e-6`, greeks finite. All four
+  contracts reprice exactly.
+
+Reproduce:
+
+```bash
+LEVIATHAN_REAL_CME_L2_DEPTH=real_data_cme/cme_l2/esz5_cme_l2.depth \
+LEVIATHAN_REAL_CME_L2_BARS=real_data_cme/cme_l2/esz5_1s.parquet \
+LEVIATHAN_REAL_CME_OPTIONS_JSON=real_data_cme/cme_l2/options.json \
+LEVIATHAN_REAL_CME_OPTIONS_BARS=real_data_cme/cme_l2/esz5_opts_underlying_1s.parquet \
+cargo test -p leviathan-cli --test golden_cli real_cme
+```
+
 ## Scope of these validations
 
-- These are real market-data validations on **Binance crypto** instruments, not
-  CME futures `.depth` files or CME options chains. CME-specific `.depth` and
-  options files still need to be supplied by the desk for exchange-specific
-  acceptance.
+- Sections 1–2 are real Binance crypto validations. Section 3 validates real
+  **CME Globex ESZ5** market-depth/option samples from Databento's public
+  GLBX.MDP3 feed; official CME DataMine FIX sample files remain blocked by
+  cmegroup.com from this host, so desk-supplied CME `.depth`/options files
+  should still be used for the final exchange-specific acceptance run.
 - L2 bracket stops still use bar-OHLC high-first semantics; intrabar depth path
   replay and an event-by-event queue simulator remain out of scope (see
   `docs/LIMITATIONS.md`).

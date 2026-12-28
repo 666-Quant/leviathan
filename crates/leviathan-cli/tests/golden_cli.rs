@@ -14,6 +14,15 @@ fn repo_root() -> PathBuf {
         .join("..")
 }
 
+fn resolve_env_path(root: &std::path::Path, value: &str) -> String {
+    let p = PathBuf::from(value);
+    if p.is_absolute() {
+        value.to_string()
+    } else {
+        root.join(p).to_string_lossy().into_owned()
+    }
+}
+
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_leviathan")
 }
@@ -1039,4 +1048,186 @@ fn options_early_exercise_policy_exercises_deep_itm_american_put() {
     assert_eq!(result["positions"][0]["exercise_action"], "exercised_early");
     assert!(result["positions"][0]["pnl_usd"].as_f64().unwrap() > 0.0);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_cme_esz5_l2_validation_when_env_set() {
+    let root = repo_root();
+    let Ok(depth_env) = std::env::var("LEVIATHAN_REAL_CME_L2_DEPTH") else {
+        eprintln!("LEVIATHAN_REAL_CME_L2_DEPTH not set; skipping optional real CME L2 test");
+        return;
+    };
+    let Ok(bars_env) = std::env::var("LEVIATHAN_REAL_CME_L2_BARS") else {
+        eprintln!("LEVIATHAN_REAL_CME_L2_BARS not set; skipping optional real CME L2 test");
+        return;
+    };
+    let depth = resolve_env_path(&root, &depth_env);
+    let bars = resolve_env_path(&root, &bars_env);
+    let spec = root.join("tests/real_data/cme_esz5_l2_spec.json");
+    let expected: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("tests/real_data/cme_esz5_l2_expected.json")).unwrap(),
+    )
+    .unwrap();
+    let inspected = Command::new(bin())
+        .args(["inspect", "--data", &depth, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(inspected.status.code(), Some(0));
+    let inspect_json: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(
+        inspect_json["count"].as_u64().unwrap(),
+        expected["source"]["depth_records"].as_u64().unwrap()
+    );
+    let out = tmp_dir("cme-real-l2");
+    let status = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--data",
+            &bars,
+            "--depth",
+            &depth,
+            "--price-multiplier",
+            "0.01",
+            "--out",
+            out.to_str().unwrap(),
+            "--no-cache",
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(out.join("result.json")).unwrap()).unwrap();
+    let exp = &expected["expected"];
+    assert_eq!(result["execution"], "l2");
+    assert_eq!(result["n_trades"], exp["n_trades"]);
+    assert_eq!(result["verdict"], exp["verdict"]);
+    assert!(
+        (result["equity_end"].as_f64().unwrap() - exp["equity_end"].as_f64().unwrap()).abs() < 1e-6
+    );
+    let out2 = tmp_dir("cme-real-l2-liq");
+    let status2 = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--data",
+            &bars,
+            "--depth",
+            &depth,
+            "--price-multiplier",
+            "0.01",
+            "--liquidity-consumption",
+            "--queue-position",
+            "--out",
+            out2.to_str().unwrap(),
+            "--no-cache",
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status2.code(), Some(0));
+    let result2: Value =
+        serde_json::from_str(&fs::read_to_string(out2.join("result.json")).unwrap()).unwrap();
+    let exp2 = &exp["liquidity_consumption_queue_position"];
+    assert_eq!(result2["n_trades"], exp2["n_trades"]);
+    assert!(
+        (result2["equity_end"].as_f64().unwrap() - exp2["equity_end"].as_f64().unwrap()).abs()
+            < 1e-6
+    );
+    let _ = fs::remove_dir_all(&out);
+    let _ = fs::remove_dir_all(&out2);
+}
+
+#[test]
+fn real_cme_esz5_options_validation_when_env_set() {
+    let root = repo_root();
+    let Ok(options_env) = std::env::var("LEVIATHAN_REAL_CME_OPTIONS_JSON") else {
+        eprintln!(
+            "LEVIATHAN_REAL_CME_OPTIONS_JSON not set; skipping optional real CME options test"
+        );
+        return;
+    };
+    let Ok(bars_env) = std::env::var("LEVIATHAN_REAL_CME_OPTIONS_BARS") else {
+        eprintln!(
+            "LEVIATHAN_REAL_CME_OPTIONS_BARS not set; skipping optional real CME options test"
+        );
+        return;
+    };
+    let options = resolve_env_path(&root, &options_env);
+    let bars = resolve_env_path(&root, &bars_env);
+    let spec = root.join("tests/real_data/cme_esz5_options_spec.json");
+    let expected: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("tests/real_data/cme_esz5_options_expected.json")).unwrap(),
+    )
+    .unwrap();
+    let out = tmp_dir("cme-real-options");
+    let status = Command::new(bin())
+        .args([
+            "run",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--data",
+            &bars,
+            "--options",
+            &options,
+            "--out",
+            out.to_str().unwrap(),
+            "--quiet",
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(out.join("result.json")).unwrap()).unwrap();
+    let exp = &expected["expected"];
+    assert_eq!(result["quotes_mode"], true);
+    assert_eq!(result["execution"], "options");
+    assert!(
+        (result["total_mid_pnl_usd"].as_f64().unwrap()
+            - exp["total_mid_pnl_usd"].as_f64().unwrap())
+        .abs()
+            < 1e-6
+    );
+    assert!(
+        (result["settlement_underlying_price"].as_f64().unwrap()
+            - exp["settlement_underlying_price"].as_f64().unwrap())
+        .abs()
+            < 1e-6
+    );
+    let positions = result["positions"].as_array().unwrap();
+    assert_eq!(positions.len(), 4);
+    let exp_pos = exp["positions"].as_object().unwrap();
+    for p in positions {
+        let sym = p["symbol"].as_str().unwrap();
+        let rep = &p["quote_replay"];
+        let e = &exp_pos[sym];
+        assert_eq!(rep["quotes"], e["quotes"]);
+        let iv = rep["implied_vol"].as_f64().unwrap();
+        assert!(
+            (iv - e["implied_vol"].as_f64().unwrap()).abs() < 1e-5,
+            "{sym} IV"
+        );
+        let mid = rep["last_mid"].as_f64().unwrap();
+        let model = rep["model_price"].as_f64().unwrap();
+        assert!((model - mid).abs() < 1e-4, "{sym} model/mid");
+        let delta = rep["greeks"]["delta"].as_f64().unwrap();
+        assert!(
+            (delta - e["delta"].as_f64().unwrap()).abs() < 1e-4,
+            "{sym} delta"
+        );
+        let gamma = rep["greeks"]["gamma"].as_f64().unwrap();
+        assert!(
+            (gamma - e["gamma"].as_f64().unwrap()).abs() < 1e-9,
+            "{sym} gamma"
+        );
+        let vega = rep["greeks"]["vega"].as_f64().unwrap();
+        assert!(
+            (vega - e["vega"].as_f64().unwrap()).abs() < 1e-3,
+            "{sym} vega"
+        );
+    }
+    let _ = fs::remove_dir_all(&out);
 }

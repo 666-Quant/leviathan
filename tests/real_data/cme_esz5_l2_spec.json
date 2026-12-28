@@ -1,0 +1,50 @@
+{
+  "spec_version": 1,
+  "id": "cme-esz5-real-l2",
+  "symbols": [
+    "ESZ5"
+  ],
+  "timeframe": "1s",
+  "features": [
+    "obi",
+    "depth_imbalance",
+    "ofi",
+    "microprice_dev"
+  ],
+  "rules": {
+    "long_entry": "obi > 0 and bar_index % 5 == 0",
+    "short_entry": "obi < 0 and bar_index % 5 == 1",
+    "long_exit": "bar_index % 5 == 2",
+    "short_exit": "bar_index % 5 == 4"
+  },
+  "costs": {
+    "fee_per_side_usd": 2.5,
+    "slippage_ticks": 1
+  },
+  "risk": {
+    "stop_ticks": 40,
+    "target_ticks": 80,
+    "sizing": {
+      "mode": "fixed_contracts",
+      "contracts": 1,
+      "max_contracts": 1
+    }
+  },
+  "execution": {
+    "mode": "l2",
+    "latency_ms": 2.0
+  },
+  "backtest": {
+    "init_cash": 100000.0,
+    "full_sample": true
+  },
+  "instruments": {
+    "ESZ5": {
+      "tick_size": 0.25,
+      "tick_value": 12.5,
+      "multiplier": 50.0,
+      "price_precision": 2,
+      "fee_per_side_usd": 2.5
+    }
+  }
+}

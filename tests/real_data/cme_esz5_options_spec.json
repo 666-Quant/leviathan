@@ -1,0 +1,27 @@
+{
+  "spec_version": 1,
+  "id": "cme-esz5-real-options",
+  "symbols": [
+    "ESZ5"
+  ],
+  "timeframe": "1s",
+  "rules": {
+    "long_entry": "close > 0"
+  },
+  "execution": {
+    "mode": "options"
+  },
+  "backtest": {
+    "init_cash": 100000.0,
+    "full_sample": true
+  },
+  "instruments": {
+    "ESZ5": {
+      "tick_size": 0.25,
+      "tick_value": 12.5,
+      "multiplier": 50.0,
+      "price_precision": 2,
+      "fee_per_side_usd": 0.0
+    }
+  }
+}

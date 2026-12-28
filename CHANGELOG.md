@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Validation
+
+- Real CME Globex validation with ESZ5 data from public Databento GLBX.MDP3 free samples: real MBP-10 top-10 book snapshots converted to `.depth` (237,447 records / 262 one-second bars, 49 L2 trades, equity 98,992.50, PASS) and real ESZ5 options MBP-1 quotes (4 contracts, futures-style European Black-76, IV 0.1313–0.1502, model mid error <= 1e-6). Optional env-gated CLI tests under `LEVIATHAN_REAL_CME_*`; see `docs/REAL_DATA_VALIDATION.md`. Official CME DataMine Market Depth FIX samples were located on the CME Client Systems Wiki, but cmegroup.com returns HTTP 403 to scripted downloads from this host.
+
 ### Performance (bit-exact outputs unchanged)
 
 - Parallel block `.scid` decode with small per-worker buffers + memory-light OHLC bench loader; parallel chunked OHLC rounding inside the engine; hoisted per-symbol price scale; unchecked bitset reads after validation; preallocated trades buffer.

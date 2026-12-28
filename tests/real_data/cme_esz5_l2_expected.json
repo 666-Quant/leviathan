@@ -1,0 +1,28 @@
+{
+  "description": "Real CME Globex L2 validation: Databento GLBX.MDP3 free sample ESZ5 MBP-10 snapshots converted to Sierra .depth + real ESZ5 1s OHLCV bars (2025-09-22 00:00-00:10 UTC)",
+  "source": {
+    "venue": "CME Globex ESZ5 (E-mini S&P 500 Dec 2025)",
+    "raw_mbp10_url": "https://hist.databento.com/v0/dataset/sample/download/glbx.mdp3/mbp-10?sample_type=futures",
+    "raw_ohlcv_url": "https://hist.databento.com/v0/dataset/sample/download/glbx.mdp3/ohlcv-1s?sample_type=futures",
+    "raw_mbp10_sha256": "208152324b21c4dd804d69b76db45c6c76bb395ff4142b279a29f8628efdbd27",
+    "raw_ohlcv_sha256": "34f129fbc697bddfbce29caa871ab145519a6e9c2b7a49a57228d81af02c8f94",
+    "depth_sha256": "2bc7bc658b6c253f213f1c986b2f4eb2204905b5b122d1c09c60a0eeef7c9f0d",
+    "bars_sha256": "f2232e6ff73801a106ffcaf6552faf6e278706c559966464f870366be5080582",
+    "snapshots": 11307,
+    "bars": 262,
+    "depth_records": 237447,
+    "conversion": "For each real MBP-10 row (top-10 real bid/ask levels): clear + add bid/ask at ts_event; price_raw=price*100 with --price-multiplier 0.01; size rounded to u32 contracts"
+  },
+  "expected": {
+    "execution": "l2",
+    "n_trades": 49,
+    "equity_end": 98992.5,
+    "net_pnl_usd": -1007.5,
+    "verdict": "PASS",
+    "liquidity_consumption_queue_position": {
+      "n_trades": 49,
+      "equity_end": 98992.5,
+      "verdict": "PASS"
+    }
+  }
+}
