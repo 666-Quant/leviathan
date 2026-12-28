@@ -13,8 +13,8 @@ use leviathan_core::{
 use leviathan_data::cache::{cache_enabled, default_cache_dir, SourceFingerprint};
 use leviathan_data::scid::ScidFile;
 use leviathan_data::{
-    read_bars_parquet_with_extras, write_equity_parquet, write_trades_parquet, BarColumns,
-    EquityRow, TradeRowOut,
+    read_bars_parquet_with_extras, write_bars_parquet, write_equity_parquet, write_trades_parquet,
+    BarColumns, EquityRow, TradeRowOut,
 };
 use leviathan_metrics::{
     compute_metrics, compute_metrics_full, daily_returns, deflated_sharpe_ratio, drawdown_episodes,
@@ -27,7 +27,7 @@ use leviathan_strategy::{compile_rule, compute_features, StrategySpec};
 use rayon::prelude::*;
 use serde_json::{json, Value};
 
-use crate::{InspectArgs, RunArgs};
+use crate::{InspectArgs, RunArgs, StitchArgs};
 
 #[derive(Clone, Debug)]
 pub struct LogCtx {
@@ -44,6 +44,77 @@ impl LogCtx {
             eprintln!("{}", json!({"ts_ms": now_ms(), "stage": stage, "msg": msg}));
         } else {
             eprintln!("[leviathan] {stage}: {msg}");
+        }
+    }
+}
+
+pub fn stitch_command(args: &StitchArgs) -> i32 {
+    let result = (|| -> Result<Value, String> {
+        let roll_dates: Vec<chrono::NaiveDate> = args
+            .roll_dates
+            .iter()
+            .map(|s| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d"))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("invalid --roll-date: {e}"))?;
+        let adjust = match args.adjust.trim().to_ascii_lowercase().as_str() {
+            "ratio" => leviathan_data::PriceAdjust::Ratio,
+            "difference" => leviathan_data::PriceAdjust::Difference,
+            "none" => leviathan_data::PriceAdjust::None,
+            other => {
+                return Err(format!(
+                    "unsupported --adjust {other:?} (ratio|difference|none)"
+                ))
+            }
+        };
+        let roll_ref = match args.roll_ref.trim().to_ascii_lowercase().as_str() {
+            "open" => leviathan_data::RollReference::Open,
+            "close" => leviathan_data::RollReference::Close,
+            other => return Err(format!("unsupported --roll-ref {other:?} (open|close)")),
+        };
+        let mut legs = Vec::with_capacity(args.legs.len());
+        for path in &args.legs {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let bars = match ext.as_str() {
+                "scid" => leviathan_data::scid::load_scid_bars(path, 0, None)?,
+                "parquet" | "pq" => read_bars_parquet_with_extras(path)?.0,
+                _ => return Err(format!("unsupported leg extension for {}", path.display())),
+            };
+            legs.push(bars);
+        }
+        let stitched = leviathan_data::stitch_contracts(&legs, &roll_dates, adjust, roll_ref)?;
+        write_bars_parquet(&args.out, &stitched)?;
+        let out_sha = {
+            use sha2::{Digest, Sha256};
+            let bytes = fs::read(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
+            let mut h = Sha256::new();
+            h.update(&bytes);
+            format!("{:x}", h.finalize())
+        };
+        Ok(json!({
+            "ok": true,
+            "legs": legs.len(),
+            "roll_dates": args.roll_dates,
+            "adjust": args.adjust,
+            "roll_ref": args.roll_ref,
+            "bars": stitched.len(),
+            "first_ts": stitched.ts[0],
+            "last_ts": *stitched.ts.last().unwrap(),
+            "out": args.out.display().to_string(),
+            "sha256": out_sha,
+        }))
+    })();
+    match result {
+        Ok(v) => {
+            println!("{}", serde_json::to_string(&v).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("leviathan stitch error: {e}");
+            3
         }
     }
 }
@@ -546,6 +617,12 @@ fn build_engine_config(
         sizing: spec.risk.sizing.to_core()?,
         mode,
         collect_series,
+        accounting: leviathan_core::AccountingConfig {
+            financing_annual_rate: spec.accounting.financing_annual_rate,
+            short_borrow_rate: spec.accounting.short_borrow_rate,
+            initial_margin_pct: spec.accounting.initial_margin_pct,
+            maintenance_margin_pct: spec.accounting.maintenance_margin_pct,
+        },
     })
 }
 
@@ -558,6 +635,8 @@ fn run_bar_slice(
     start: usize,
     end: usize,
     l2: Option<&[L2BarSnapshot]>,
+    l2_intrabar: Option<&[Vec<L2BarSnapshot>]>,
+    intrabar_l2_replay: bool,
     l2_liquidity_consumption: bool,
     l2_queue_position: bool,
 ) -> Result<EngineOutput, String> {
@@ -584,6 +663,11 @@ fn run_bar_slice(
                         l2_liquidity_consumption,
                         l2_queue_position,
                     );
+                }
+            }
+            if let Some(paths) = l2_intrabar {
+                if paths.len() >= end - start {
+                    input = input.with_l2_intrabar(&paths[..end - start], intrabar_l2_replay);
                 }
             }
         }
@@ -631,6 +715,8 @@ fn run_one(
     tf_ns: i64,
     collect_series: bool,
     l2_snapshots: Option<&[L2BarSnapshot]>,
+    l2_intrabar: Option<&[Vec<L2BarSnapshot>]>,
+    intrabar_l2_replay: bool,
 ) -> Result<EngineOutput, String> {
     let cfg = build_engine_config(
         spec,
@@ -652,6 +738,8 @@ fn run_one(
                 0,
                 n,
                 l2_snapshots,
+                l2_intrabar,
+                intrabar_l2_replay,
                 args.liquidity_consumption,
                 args.queue_position,
             )
@@ -897,6 +985,7 @@ fn trade_json(t: &leviathan_core::Trade) -> Value {
             leviathan_core::ExitReason::Stop => "stop",
             leviathan_core::ExitReason::Target => "target",
             leviathan_core::ExitReason::EndOfData => "end_of_data",
+            leviathan_core::ExitReason::MarginCall => "margin_call",
         },
         "bars_held": t.bars_held,
     })
@@ -950,6 +1039,7 @@ fn write_outputs(
                 leviathan_core::ExitReason::Stop => "stop".into(),
                 leviathan_core::ExitReason::Target => "target".into(),
                 leviathan_core::ExitReason::EndOfData => "end_of_data".into(),
+                leviathan_core::ExitReason::MarginCall => "margin_call".into(),
             },
             bars_held: t.bars_held,
         })
@@ -1060,6 +1150,8 @@ fn compute_grid_pbo(
     slippage_ticks: i64,
     mode: ExecutionMode,
     l2_snapshots: Option<&[L2BarSnapshot]>,
+    l2_intrabar: Option<&[Vec<L2BarSnapshot>]>,
+    intrabar_l2_replay: bool,
 ) -> Result<Option<(Value, Option<f64>)>, String> {
     let Some(wf) = &spec.validation.walk_forward else {
         return Ok(None);
@@ -1097,6 +1189,8 @@ fn compute_grid_pbo(
             0,
             n,
             l2_snapshots,
+            l2_intrabar,
+            intrabar_l2_replay,
             args.liquidity_consumption,
             args.queue_position,
         )?;
@@ -1159,6 +1253,8 @@ fn execute_walk_forward(
     slippage_ticks: i64,
     mode: ExecutionMode,
     l2_snapshots: Option<&[L2BarSnapshot]>,
+    l2_intrabar: Option<&[Vec<L2BarSnapshot>]>,
+    intrabar_l2_replay: bool,
 ) -> Result<Option<Value>, String> {
     let Some(wf) = &spec.validation.walk_forward else {
         return Ok(None);
@@ -1222,6 +1318,8 @@ fn execute_walk_forward(
         )?;
         let test_snaps = l2_snapshots.map(|s| &s[test_start_bar..test_end_bar]);
         let train_snaps = l2_snapshots.map(|s| &s[train_start_bar..train_end_bar]);
+        let test_paths = l2_intrabar.map(|s| &s[test_start_bar..test_end_bar]);
+        let train_paths = l2_intrabar.map(|s| &s[train_start_bar..train_end_bar]);
         let (test_masks, train_metrics, selected_params) = if using_grid {
             let run_grid = |gm: &Vec<Masks>| -> Result<(f64, Metrics), String> {
                 let out = run_bar_slice(
@@ -1232,6 +1330,8 @@ fn execute_walk_forward(
                     train_start_bar,
                     train_end_bar,
                     train_snaps,
+                    train_paths,
+                    intrabar_l2_replay,
                     args.liquidity_consumption,
                     args.queue_position,
                 )?;
@@ -1272,6 +1372,8 @@ fn execute_walk_forward(
                 train_start_bar,
                 train_end_bar,
                 train_snaps,
+                train_paths,
+                intrabar_l2_replay,
                 args.liquidity_consumption,
                 args.queue_position,
             )?;
@@ -1291,6 +1393,8 @@ fn execute_walk_forward(
             test_start_bar,
             test_end_bar,
             test_snaps,
+            test_paths,
+            intrabar_l2_replay,
             args.liquidity_consumption,
             args.queue_position,
         )?;
@@ -1433,6 +1537,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
     // ---- L2 mode replay/features ----
     let mut extras = data.extras.clone();
     let mut l2_snapshots: Option<Vec<L2BarSnapshot>> = None;
+    let mut l2_intrabar: Option<Vec<Vec<L2BarSnapshot>>> = None;
     let mut loaded = LoadedData {
         ts: data.ts.clone(),
         bars: data.bars.clone(),
@@ -1451,7 +1556,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
             return Err((3, "L2 mode currently supports exactly one symbol".into()));
         }
         let tick = instruments[0].tick_size;
-        let (l2_cols, l2_snaps) = crate::l2::replay_depth_features(
+        let (l2_cols, l2_snaps, l2_paths) = crate::l2::replay_depth_features(
             depth_path,
             &loaded.ts,
             tf_ns,
@@ -1466,6 +1571,7 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
         }
         loaded.extras = extras;
         l2_snapshots = Some(l2_snaps);
+        l2_intrabar = Some(l2_paths);
     }
 
     if mode == ExecutionMode::Tick && !args.dry_run {
@@ -1564,6 +1670,8 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
         tf_ns,
         true,
         l2_snapshots.as_deref(),
+        l2_intrabar.as_deref(),
+        spec.execution.intrabar_l2_replay,
     )
     .map_err(|e| (4, e))?;
     let sim_ms = t2.elapsed().as_secs_f64() * 1000.0;
@@ -1623,6 +1731,8 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
             base_slip,
             mode,
             l2_snapshots.as_deref(),
+            l2_intrabar.as_deref(),
+            spec.execution.intrabar_l2_replay,
         ) {
             Ok(Some((value, val))) => {
                 pbo_json = value;
@@ -1675,6 +1785,8 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
                 tf_ns,
                 false,
                 l2_snapshots.as_deref(),
+                l2_intrabar.as_deref(),
+                spec.execution.intrabar_l2_replay,
             )
             .map_err(|e| (4, e))?;
             let s_bundle = compute_bundle(&s_out, &loaded.ts, &spec, full_sample);
@@ -1723,6 +1835,8 @@ fn run_inner(args: &RunArgs, validate_mode: bool, log: &LogCtx) -> Result<i32, (
                 base_slip,
                 mode,
                 l2_snapshots.as_deref(),
+                l2_intrabar.as_deref(),
+                spec.execution.intrabar_l2_replay,
             )
             .map_err(|e| (4, e))?;
             wf_json = wf.unwrap_or(Value::Null);

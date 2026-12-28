@@ -17,8 +17,8 @@ pub mod types;
 
 pub use bitset::{BitSet, SignalBits};
 pub use engine::{
-    run_bar_engine, EngineConfig, EngineOutput, ExecutionMode, ExitReason, Sizing, SymbolInput,
-    Trade,
+    run_bar_engine, AccountingConfig, EngineConfig, EngineOutput, ExecutionMode, ExitReason,
+    Sizing, SymbolInput, Trade,
 };
 pub use l2::{L2BarSnapshot, L2Level};
 pub use tick::{run_tick_engine, Tick};

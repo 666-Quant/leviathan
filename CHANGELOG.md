@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.2] — 2026-12-28
+
+### Added
+
+- Continuous futures stitching (`leviathan stitch`, `leviathan_data::stitch_contracts`): ratio/difference/none back-adjustment with explicit CME trading-day roll dates, timestamp/segment validation and Parquet output.
+- Optional `spec.accounting` financing/short-borrow/initial-margin/maintenance-margin overlay with deterministic margin-call liquidation (`exit_reason=margin_call`) and trading halt; defaults preserve bit-exact outputs.
+- CME product-group holiday/early-close schedule (`cme_session_status`, `cme_early_close_days`): full closures, early halts, Good Friday short sessions and early closes for equity index, rates, energy, metals, FX, grains and livestock.
+- L2 intrabar bracket replay (`execution.intrabar_l2_replay`): chronological in-bar `.depth` snapshot path for bracket targets/stops, depth-VWAP stop fills, snapshot-level target liquidity gate; bar OHLC remains the default/fallback.
+- Tests for continuous stitching, accounting/margin, CME half-day calendar and intrabar L2 depth-VWAP stop fills.
+
 ## [0.3.1] — 2026-12-28
 
 ### Validation

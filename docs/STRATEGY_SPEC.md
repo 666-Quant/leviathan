@@ -116,6 +116,26 @@ cached feature tables (features are params-independent), and is scored on the
 train slice with `validation.objective`; the selected combination is tested on
 the fold test slice. Expanded grid is capped at 5000 configs.
 
+## Accounting and L2 intrabar replay
+
+Optional top-level `accounting` object (all defaults off):
+
+```json
+{
+  "accounting": {
+    "financing_annual_rate": 0.05,
+    "short_borrow_rate": 0.02,
+    "initial_margin_pct": 0.15,
+    "maintenance_margin_pct": 0.10
+  }
+}
+```
+
+`execution.intrabar_l2_replay` (default `false`) switches delivered bracket
+evaluation in `mode=l2` to chronological in-bar depth snapshots with real
+depth-VWAP stop fills; bars without snapshots fall back to OHLC high-first.
+`accounting` and `intrabar_l2_replay` leave default runs bit-identical.
+
 ## Determinism
 
 Same spec + same data + same Leviathan version yields bit-identical `trades` and

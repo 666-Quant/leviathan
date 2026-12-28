@@ -17,7 +17,14 @@ pub fn replay_depth_features(
     tick_size: f64,
     queue_position: bool,
     liquidity_consumption: bool,
-) -> Result<(BTreeMap<String, Vec<f64>>, Vec<L2BarSnapshot>), String> {
+) -> Result<
+    (
+        BTreeMap<String, Vec<f64>>,
+        Vec<L2BarSnapshot>,
+        Vec<Vec<L2BarSnapshot>>,
+    ),
+    String,
+> {
     if !price_multiplier.is_finite() || price_multiplier <= 0.0 {
         return Err("L2: price_multiplier must be finite and positive".into());
     }
@@ -32,6 +39,7 @@ pub fn replay_depth_features(
     let mut state = L2FeatureState::new();
     let mut by_bucket: BTreeMap<i64, L2Features> = BTreeMap::new();
     let mut snap_by_bucket: BTreeMap<i64, L2BarSnapshot> = BTreeMap::new();
+    let mut path_by_bucket: BTreeMap<i64, Vec<L2BarSnapshot>> = BTreeMap::new();
     let mut last_ts = i64::MIN;
     for idx in 0..reader.count {
         let rec = reader.record(idx);
@@ -54,7 +62,13 @@ pub fn replay_depth_features(
         if let Some(feat) = state.apply(&event, price_multiplier, tick_size, 10)? {
             let bucket = rec.ts_ns.div_euclid(tf_ns) * tf_ns;
             by_bucket.insert(bucket, feat);
-            snap_by_bucket.insert(bucket, L2BarSnapshot::from_book(&state.book, rec.ts_ns));
+            let snap = L2BarSnapshot::from_book(&state.book, rec.ts_ns);
+            snap_by_bucket.insert(bucket, snap);
+            let path = path_by_bucket.entry(bucket).or_default();
+            // Preserve distinct chronological book states within the bar.
+            if path.last().map(|s| s.ts_ns) != Some(snap.ts_ns) {
+                path.push(snap);
+            }
         }
     }
     if by_bucket.is_empty() {
@@ -78,6 +92,7 @@ pub fn replay_depth_features(
     let mut ask_qty = nan();
     let mut matched = 0usize;
     let mut snapshots: Vec<L2BarSnapshot> = Vec::with_capacity(n);
+    let mut intrabar_paths: Vec<Vec<L2BarSnapshot>> = Vec::with_capacity(n);
     let mut last_snapshot = L2BarSnapshot::default();
     for (i, &ts) in bar_ts.iter().enumerate() {
         let bucket = ts.div_euclid(tf_ns) * tf_ns;
@@ -108,6 +123,13 @@ pub fn replay_depth_features(
         let mut bar_snap = last_snapshot;
         bar_snap.ts_ns = ts;
         snapshots.push(bar_snap);
+        let mut path = path_by_bucket.get(&bucket).cloned().unwrap_or_default();
+        // Only use snapshots from this bar's own bucket; if none exist, leave
+        // empty so the engine falls back to bar OHLC high-first replay.
+        if path.is_empty() {
+            path.clear();
+        }
+        intrabar_paths.push(path);
     }
     if matched == 0 {
         return Err(format!(
@@ -127,5 +149,5 @@ pub fn replay_depth_features(
     out.insert("l2_spread".to_string(), spread);
     out.insert("l2_bid_qty".to_string(), bid_qty);
     out.insert("l2_ask_qty".to_string(), ask_qty);
-    Ok((out, snapshots))
+    Ok((out, snapshots, intrabar_paths))
 }

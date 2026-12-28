@@ -179,6 +179,11 @@ pub struct ExecutionSpec {
     pub latency_ms: f64,
     #[serde(default)]
     pub tick_execution: bool,
+    /// In L2 mode, evaluate delivered brackets on chronological intrabar depth
+    /// snapshots (depth-VWAP stop fills) instead of bar OHLC high-first;
+    /// bars without intrabar snapshots fall back to OHLC high-first.
+    #[serde(default)]
+    pub intrabar_l2_replay: bool,
 }
 
 fn default_exec_mode() -> String {
@@ -191,7 +196,43 @@ impl Default for ExecutionSpec {
             mode: default_exec_mode(),
             latency_ms: 0.0,
             tick_execution: false,
+            intrabar_l2_replay: false,
         }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountingSpec {
+    #[serde(default)]
+    pub financing_annual_rate: f64,
+    #[serde(default)]
+    pub short_borrow_rate: f64,
+    #[serde(default)]
+    pub initial_margin_pct: Option<f64>,
+    #[serde(default)]
+    pub maintenance_margin_pct: Option<f64>,
+}
+
+impl AccountingSpec {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.financing_annual_rate.is_finite() || self.financing_annual_rate < 0.0 {
+            return Err("accounting.financing_annual_rate must be finite and >= 0".into());
+        }
+        if !self.short_borrow_rate.is_finite() || self.short_borrow_rate < 0.0 {
+            return Err("accounting.short_borrow_rate must be finite and >= 0".into());
+        }
+        for (name, val) in [
+            ("initial_margin_pct", self.initial_margin_pct),
+            ("maintenance_margin_pct", self.maintenance_margin_pct),
+        ] {
+            if let Some(p) = val {
+                if !p.is_finite() || p <= 0.0 || p >= 1.0 {
+                    return Err(format!("accounting.{name} must be in (0, 1)"));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -389,6 +430,8 @@ pub struct StrategySpec {
     #[serde(default)]
     pub validation: ValidationSpec,
     #[serde(default)]
+    pub accounting: AccountingSpec,
+    #[serde(default)]
     pub instruments: BTreeMap<String, InstrumentSpec>,
 }
 
@@ -411,6 +454,7 @@ impl StrategySpec {
                 self.spec_version
             ));
         }
+        self.accounting.validate()?;
         if self.id.trim().is_empty() {
             return Err("spec.id must be non-empty".into());
         }

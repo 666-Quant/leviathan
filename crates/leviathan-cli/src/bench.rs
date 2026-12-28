@@ -138,6 +138,7 @@ fn bench_inner(args: &BenchArgs) -> Result<i32, String> {
             sizing: Sizing::FixedContracts { contracts: 1 },
             mode: ExecutionMode::Tick,
             collect_series: false,
+            accounting: Default::default(),
         };
         let file = ScidFile::open(&args.scid)?;
         let total = file.len().min(args.start.saturating_add(n));
@@ -260,6 +261,7 @@ fn bench_inner(args: &BenchArgs) -> Result<i32, String> {
         sizing: Sizing::FixedContracts { contracts: 1 },
         mode: ExecutionMode::Bar,
         collect_series: false,
+        accounting: Default::default(),
     };
     let t_sim = Instant::now();
     let out = run_bar_engine(

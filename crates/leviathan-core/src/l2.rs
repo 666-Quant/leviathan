@@ -328,6 +328,24 @@ impl L2BarSnapshot {
         snap
     }
 
+    pub fn best_bid(&self) -> Option<f64> {
+        self.bids[..self.bid_len as usize]
+            .iter()
+            .find(|l| l.qty > 0.0 && l.price > 0.0)
+            .map(|l| l.price)
+    }
+
+    pub fn best_ask(&self) -> Option<f64> {
+        self.asks[..self.ask_len as usize]
+            .iter()
+            .find(|l| l.qty > 0.0 && l.price > 0.0)
+            .map(|l| l.price)
+    }
+
+    pub fn best_bid_ask(&self) -> Option<(f64, f64)> {
+        Some((self.best_bid()?, self.best_ask()?))
+    }
+
     /// Depth-VWAP against the stored real levels (side > 0 buys asks, side < 0
     /// sells bids). Returns `(vwap, filled_qty, worst_price)`. Unfilled remainder
     /// is reported via `filled_qty < qty`; no synthetic liquidity is added.

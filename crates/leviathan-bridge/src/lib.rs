@@ -138,6 +138,7 @@ pub fn run_stage2(input: &Stage2Input<'_>) -> Result<Stage2Output, String> {
         sizing,
         mode: ExecutionMode::Bar,
         collect_series: false,
+        accounting: Default::default(),
     };
     let inputs: Vec<SymbolInput<'_>> = input
         .symbols

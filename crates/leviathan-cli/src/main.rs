@@ -31,8 +31,30 @@ enum Commands {
     Bench(bench::BenchArgs),
     /// Inspect a `.scid`, `.depth` or `.parquet` data file.
     Inspect(InspectArgs),
+    /// Stitch ordered per-contract `.scid`/`.parquet` bars into a continuous
+    /// back-adjusted parquet series.
+    Stitch(StitchArgs),
     /// Print JSON schema/examples for spec, output and trade formats.
     Schema(SchemaArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct StitchArgs {
+    /// Contract bar file (ordered oldest to newest); repeat for each leg.
+    #[arg(long = "leg", required = true)]
+    pub legs: Vec<PathBuf>,
+    /// CME trading-day roll boundary (YYYY-MM-DD), one per leg boundary.
+    #[arg(long = "roll-date")]
+    pub roll_dates: Vec<String>,
+    /// Price adjustment: ratio | difference | none.
+    #[arg(long, default_value = "ratio")]
+    pub adjust: String,
+    /// Next-leg roll reference price: open | close.
+    #[arg(long, default_value = "open")]
+    pub roll_ref: String,
+    /// Output parquet path.
+    #[arg(long)]
+    pub out: PathBuf,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -119,6 +141,7 @@ fn main() {
         Commands::Validate(args) => pipeline::run_command(&args, true),
         Commands::Bench(args) => bench::bench_command(&args),
         Commands::Inspect(args) => inspect_command(&args),
+        Commands::Stitch(args) => pipeline::stitch_command(&args),
         Commands::Schema(args) => schema::schema_command(&args.kind),
     };
     std::process::exit(code);

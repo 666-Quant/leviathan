@@ -119,6 +119,7 @@ fn randomized_single_and_multi_symbol_invariants() {
             sizing,
             mode: ExecutionMode::Bar,
             collect_series: true,
+            accounting: Default::default(),
         };
         let inst = Instrument::new("MNQ", 0.25, 0.5, 2.0, 2, 0.94);
         let out = run_bar_engine(
@@ -186,6 +187,7 @@ fn randomized_multi_symbol_is_deterministic_and_shared_equity() {
         },
         mode: ExecutionMode::Bar,
         collect_series: true,
+        accounting: Default::default(),
     };
     let inst1 = Instrument::new("MNQ", 0.25, 0.5, 2.0, 2, 0.94);
     let inst2 = Instrument::new("MES", 0.25, 1.25, 5.0, 2, 0.94);

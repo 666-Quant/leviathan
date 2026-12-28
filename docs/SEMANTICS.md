@@ -147,8 +147,46 @@ fixtures in `tests/golden/`.
 - `--queue-position` applies a conservative snapshot-level liquidity gate to
   bracket target exits: the exit side must show `qty` at target price or better
   in the bar snapshot; otherwise the target trigger is skipped for that bar.
-- Bracket stop/target trigger ordering remains bar OHLC high-first; intrabar
-  L2 path replay for bracket triggers is not modelled.
+- Default bracket stop/target trigger ordering remains bar OHLC high-first;
+  optional chronological intrabar L2 path replay is specified in section 7b
+  (`execution.intrabar_l2_replay`).
+
+## 7b. L2 intrabar bracket replay (`execution.intrabar_l2_replay`)
+
+- When enabled in `execution.mode=l2`, `.depth` replay preserves chronological
+  book snapshots inside each bar (all distinct snapshot timestamps in the bar
+  bucket). The engine's per-bar top-10 snapshot is still used for depth-VWAP
+  market fills; the intrabar path is used for delivered bracket evaluation.
+- For bars with a non-empty intrabar path, the OHLC high-first trigger is
+  replaced by chronological snapshot evaluation:
+  - long: target triggers when best bid >= target; stop triggers when best bid
+    <= stop (target checked before stop on the same snapshot);
+  - short: stop triggers when best ask >= stop; target triggers when best ask
+    <= target (stop checked before target on the same snapshot);
+  - target fills at the target price with no slippage (and obeys the
+    `--queue-position` snapshot liquidity gate when enabled);
+  - stop fills at the snapshot's real depth-VWAP for the exit side when the
+    displayed depth fills the full quantity, otherwise at stop ± slippage
+    ticks rounded to instrument precision;
+  - bars with no intrabar snapshots fall back to the bar OHLC high-first rule.
+- Default `false` keeps existing bar-OHLC behavior bit-exact.
+
+## 7c. Financing / borrow / margin accounting (`spec.accounting`)
+
+- All zero/None defaults leave engine outputs bit-exact. `accounting` fields:
+  `financing_annual_rate`, `short_borrow_rate`, `initial_margin_pct`,
+  `maintenance_margin_pct` (annual decimal rates; margin fractions in `(0,1)`).
+- Financing/borrow accrues at each bar end for the elapsed time since the
+  previous bar on open position notional (`|qty| * last_close * multiplier`):
+  long notional × financing rate × dt_years + short notional × borrow rate ×
+  dt_years, deducted from cash (365.25-day year).
+- `initial_margin_pct`: a new entry is skipped if current equity is below
+  `(existing gross notional + proposed entry notional) * initial_margin_pct`.
+- `maintenance_margin_pct`: when equity <= gross notional * maintenance pct,
+  all positions are liquidated at the bar close ± slippage with exit fees,
+  recorded as trade exit reason `margin_call`; trading is halted afterwards.
+- Margin accounting affects equity and trades only when configured; bridge/Stage
+  2 callers without `accounting` see unchanged outputs.
 
 ## 8. Options quote replay
 

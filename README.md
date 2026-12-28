@@ -18,18 +18,18 @@ PBO/CSCV.
 - **Binary:** `leviathan`
 - **Crates:** `leviathan-core`, `leviathan-data`, `leviathan-strategy`, `leviathan-metrics`, `leviathan-cli`, `leviathan-ffi`, `leviathan-bridge`
 - **License:** MIT (copyright 2026 666-Quant; see `LICENSE` and `THIRD_PARTY_NOTICES.md`)
-- **Version:** `0.3.1`
+- **Version:** `0.3.2`
 
 ## Features
 
-| Area | v0.3.1 status |
+| Area | v0.3.2 status |
 |---|---|
 | Language / packaging | 100% Rust workspace; single `leviathan` binary; optional C ABI cdylib (`leviathan_stage2`) |
 | Python | None (no Python files, PyO3, NumPy, pandas or Jupyter in this repo) |
-| L1 bars | Sierra `.scid` (mmap / streaming) and Parquet feature bars; CME trading calendar (America/Chicago, 17:00 roll, DST) |
-| Bar execution | Stage 2 bit-exact single-symbol semantics; multi-symbol shared equity; `latency_ms` queue; brackets; stop rejection; synthetic end-of-data close |
+| L1 bars | Sierra `.scid` (mmap / streaming) and Parquet feature bars; CME trading calendar (America/Chicago, 17:00 roll, DST, product-group early-close helpers); `leviathan stitch` continuous contract back-adjustment |
+| Bar execution | Stage 2 bit-exact single-symbol semantics; multi-symbol shared equity; `latency_ms` queue; brackets; stop rejection; synthetic end-of-data close; optional `spec.accounting` financing/borrow/margin-call overlay |
 | Tick execution | `.scid` tick stream execution (legacy-compatible bucket-aligned mid bars + real ticks); real `MESZ24` 20k-record parity vs `rust-ticks`: 3,705/3,705 trades + identical metrics; synthetic golden fixture |
-| L2 | `.depth` reader + stateful top-N book replay; L2 features + per-bar top-10 snapshots; depth-VWAP market fills wired in `l2` mode; `--liquidity-consumption` depth requirement; snapshot liquidity gate for `--queue-position` (see limitations) |
+| L2 | `.depth` reader + stateful top-N book replay; L2 features + per-bar top-10 snapshots; depth-VWAP market fills wired in `l2` mode; `--liquidity-consumption` depth requirement; snapshot liquidity gate for `--queue-position`; optional `execution.intrabar_l2_replay` chronological bracket replay with depth-VWAP stop fills (see limitations) |
 | Options | Metadata, Black-Scholes/Black-76, American CRR price, implied vol, Greeks, expiry settlement; `options` mode supports real quote replay (`quotes` + `pricing`) with IV/Greeks/mid-PnL |
 | Strategy engine | Strict JSON spec v1; feature registry; rolling/session/day features; rule parser -> AST -> stack bytecode VM; `and/or/not`, chained comparisons, ternary, whitelisted functions |
 | Validation | Metrics parity vs desk oracle (27 fields), drawdown episodes, Gate A/B, walk-forward + train-fold `param_grid` selection, stress, MC block bootstrap, DSR/PBO parity goldens, PBO/CSCV |
@@ -155,12 +155,16 @@ optional real-data MESZ24 bar + tick parity tests (`LEVIATHAN_REAL_SCID`).
 
 - Bar and tick execution are Stage 2 parity validated (real MESZ24 20k bar and
   20k-record tick oracle tests; synthetic tick golden fixture in CI). Continuous
-  multi-contract stitching is not implemented.
+  multi-contract stitching is available via `leviathan stitch` /
+  `leviathan_data::stitch_contracts` (explicit roll dates, ratio/difference/none),
+  and optional `spec.accounting` adds financing/short-borrow/margin accounting.
 - L2 `l2` mode wires depth-VWAP market fills and optional liquidity/queue gates;
-  validated on real Binance SPOT BTCUSDT snapshots converted to `.depth`
-  (`docs/REAL_DATA_VALIDATION.md`); bracket stops still use bar OHLC high-first
-  semantics and CME-specific `.depth` files remain desk-data pending (no
-  synthetic depth is ever generated).
+  validated on real Binance SPOT BTCUSDT and real CME ESZ5 MBP-10 snapshots
+  converted to `.depth` (`docs/REAL_DATA_VALIDATION.md`); default brackets use
+  bar OHLC high-first, with optional `execution.intrabar_l2_replay` chronological
+  snapshot path + depth-VWAP stop fills; MBO queue replay remains out of scope
+  (no synthetic depth is ever generated). CME product-group early-close helpers
+  live in `leviathan_data::calendar`.
 - Options support real quote replay + IV/Greeks + American/Black-76 pricing;
   validated on real Binance BTC options quotes + underlying bars
   (`docs/REAL_DATA_VALIDATION.md`); CSV/JSON/JSONL option chain & trade

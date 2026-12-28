@@ -48,9 +48,11 @@
 ### Execution / parity
 
 - Tick-mode parity is verified for the legacy `rust-ticks` convention on
-  one-second buckets (bucket-aligned mid OHLC + real tick stream). Continuous
-  multi-contract stitching is not implemented in Leviathan; pass the real
-  contract `.scid` or a pre-adjusted file.
+  one-second buckets (bucket-aligned mid OHLC + real tick stream).
+  `leviathan stitch --leg A.scid --leg B.scid --roll-date YYYY-MM-DD` (or
+  `leviathan_data::stitch_contracts`) builds ratio/difference/none continuous
+  series from explicit CME trading-day roll dates; automatic volume/OI roll
+  detection and exchange calendar spreads are not modelled.
 - Multi-symbol bar semantics follow the legacy Rust bridge loop and clean
   `stage2_exact` semantics; locked by the golden multi-symbol fixture
   (`tests/golden/multi_symbol`).
@@ -79,13 +81,15 @@
 - `--queue-position` is a conservative **snapshot-level liquidity gate** on
   target exits (requires displayed liquidity at/through target price with the
   exit-side snapshot); it is not a full event-by-event MBO queue simulator.
-- Bracket stop/target trigger ordering still uses bar OHLC high-first semantics;
-  intrabar depth path replay for bracket triggers and depth-VWAP stop fills is
-  not implemented.
-- Real-data L2 validation was done on Binance SPOT crypto snapshots converted
-  to `.depth`, not on a native CME futures `.depth` file; CME-specific L2
-  validation remains pending desk data. No synthetic depth is generated;
-  missing `.depth` fails closed.
+- Default bracket trigger ordering remains bar OHLC high-first. Setting
+  `execution.intrabar_l2_replay=true` evaluates delivered brackets on
+  chronological in-bar `.depth` snapshots with target price fills and real
+  depth-VWAP stop fills (bars without in-bar snapshots fall back to OHLC).
+  MBO order-by-order queue replay is still out of scope.
+- Real-data L2 validation was done on Binance SPOT crypto snapshots and real
+  CME ESZ5 MBP-10 Databento sample snapshots converted to `.depth`; official CME
+  DataMine FIX files remain blocked from this host. No synthetic depth is
+  generated; missing `.depth` fails closed.
 
 ### Options
 
@@ -113,11 +117,16 @@
 - `.scid` loader repairs invalid open and expands high/low to include open/close
   (Stage 2 contract); tick-mode bar aggregation follows the legacy L1 quote/mid
   contract.
-- CME calendar implements America/Chicago DST and 17:00 roll; exchange holidays
-  and half-days are not modelled, and no roll/back-adjust logic is included for
-  continuous contracts.
-- No margin/borrow/financing, corporate actions, multi-currency conversion or
-  partial-fill/queue modelling in bar/tick modes.
+- CME calendar implements America/Chicago DST, 17:00 roll and product-group
+  holiday/early-close helpers (`cme_session_status`, `cme_early_close_days`)
+  encoding the published 2026 pattern for equity index, rates, energy, metals,
+  FX, grains and livestock; exchange announcements near holidays can override
+  the pattern, and intraday session breaks are not modelled.
+- Optional `spec.accounting` applies deterministic bar-time financing on long
+  notional, short borrow and initial/maintenance margin (margin-call liquidation
+  and trading halt) without changing default outputs; corporate actions,
+  multi-currency conversion and partial-fill/queue modelling in bar/tick modes
+  remain out of scope.
 - `read_bars_parquet` requires all base OHLC columns; slicing parquet uses
   in-memory column slices.
 - L1 cache is disposable and keyed on path/size/mtime/start/limit; it does not
@@ -135,7 +144,7 @@
 - Raw `.scid`/`.depth` files are not committed to this public repo;
   `tests/real_data/` contains only oracle summaries/specs. Tests activate with
   `LEVIATHAN_REAL_SCID`.
-- Release `v0.3.1` packages the `leviathan` binary plus the
+- Release `v0.3.2` packages the `leviathan` binary plus the
   `libleviathan_bridge` and `libleviathan_stage2` shared libraries; crates.io
   publication is still pending (manual token/owner step).
 - Fuzz targets run as a bounded nightly-fuzzer smoke job in CI (200 runs per

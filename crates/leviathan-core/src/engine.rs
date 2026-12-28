@@ -37,6 +37,60 @@ pub enum ExitReason {
     Stop,
     Target,
     EndOfData,
+    MarginCall,
+}
+
+/// Optional deterministic financing / short-borrow / margin accounting.
+/// All defaults are zero/None and leave engine outputs bit-exact.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccountingConfig {
+    /// Annual financing rate charged on long notional (e.g. 0.05 = 5%).
+    pub financing_annual_rate: f64,
+    /// Annual borrow rate charged on short notional.
+    pub short_borrow_rate: f64,
+    /// Minimum equity / gross notional required to open a new position.
+    pub initial_margin_pct: Option<f64>,
+    /// Liquidation threshold: equity <= gross_notional * maintenance_margin_pct.
+    pub maintenance_margin_pct: Option<f64>,
+}
+
+impl Default for AccountingConfig {
+    fn default() -> Self {
+        Self {
+            financing_annual_rate: 0.0,
+            short_borrow_rate: 0.0,
+            initial_margin_pct: None,
+            maintenance_margin_pct: None,
+        }
+    }
+}
+
+impl AccountingConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.financing_annual_rate.is_finite() || self.financing_annual_rate < 0.0 {
+            return Err("accounting.financing_annual_rate must be finite and >= 0".into());
+        }
+        if !self.short_borrow_rate.is_finite() || self.short_borrow_rate < 0.0 {
+            return Err("accounting.short_borrow_rate must be finite and >= 0".into());
+        }
+        for (name, val) in [
+            ("initial_margin_pct", self.initial_margin_pct),
+            ("maintenance_margin_pct", self.maintenance_margin_pct),
+        ] {
+            if let Some(p) = val {
+                if !p.is_finite() || p <= 0.0 || p >= 1.0 {
+                    return Err(format!("accounting.{name} must be in (0, 1)"));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn is_active(&self) -> bool {
+        self.financing_annual_rate != 0.0
+            || self.short_borrow_rate != 0.0
+            || self.initial_margin_pct.is_some()
+            || self.maintenance_margin_pct.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,6 +153,8 @@ pub struct EngineConfig {
     /// If false, per-bar position/cash series are not stored (equity and
     /// trades are always produced).
     pub collect_series: bool,
+    /// Optional financing/borrow/margin accounting overlay (default inactive).
+    pub accounting: AccountingConfig,
 }
 
 impl Default for EngineConfig {
@@ -113,6 +169,7 @@ impl Default for EngineConfig {
             sizing: Sizing::default(),
             mode: ExecutionMode::Bar,
             collect_series: true,
+            accounting: AccountingConfig::default(),
         }
     }
 }
@@ -128,6 +185,12 @@ pub struct SymbolInput<'a> {
     pub signals: SignalBits,
     /// Optional per-bar real L2 book snapshots (single-symbol L2 mode).
     pub l2_snapshots: Option<&'a [L2BarSnapshot]>,
+    /// Optional per-bar chronological intrabar book snapshot paths for
+    /// intrabar bracket replay (each inner Vec is ordered by ts_ns).
+    pub l2_intrabar: Option<&'a [Vec<L2BarSnapshot>]>,
+    /// When true, delivered brackets are evaluated on `l2_intrabar` snapshots
+    /// instead of bar OHLC high-first (falls back to OHLC on bars with no path).
+    pub l2_intrabar_replay: bool,
     /// When true, market orders require full displayed depth liquidity.
     pub l2_liquidity_consumption: bool,
     /// When true, bracket target exits require snapshot-level liquidity at the
@@ -152,6 +215,8 @@ impl<'a> SymbolInput<'a> {
             close,
             signals,
             l2_snapshots: None,
+            l2_intrabar: None,
+            l2_intrabar_replay: false,
             l2_liquidity_consumption: false,
             l2_queue_position: false,
         }
@@ -166,6 +231,12 @@ impl<'a> SymbolInput<'a> {
         self.l2_snapshots = Some(snapshots);
         self.l2_liquidity_consumption = liquidity_consumption;
         self.l2_queue_position = queue_position;
+        self
+    }
+
+    pub fn with_l2_intrabar(mut self, paths: &'a [Vec<L2BarSnapshot>], replay: bool) -> Self {
+        self.l2_intrabar = Some(paths);
+        self.l2_intrabar_replay = replay;
         self
     }
 }
@@ -305,6 +376,8 @@ struct SymbolState<'a> {
     c: &'a [f64],
     signals: SignalBits,
     l2_snapshots: Option<&'a [L2BarSnapshot]>,
+    l2_intrabar: Option<&'a [Vec<L2BarSnapshot>]>,
+    l2_intrabar_replay: bool,
     l2_liquidity_consumption: bool,
     l2_queue_position: bool,
     last_close: f64,
@@ -338,6 +411,9 @@ struct Sim<'a> {
     slip_ticks: i64,
     latency_ns: i64,
     sizing: Sizing,
+    accounting: AccountingConfig,
+    acct_prev_ts: i64,
+    acct_halted: bool,
     oidc: u64,
     seq: i64,
     trades: Vec<RawTrade>,
@@ -361,6 +437,88 @@ impl<'a> Sim<'a> {
             }
         }
         eq
+    }
+
+    fn gross_notional(&self) -> f64 {
+        self.symbols
+            .iter()
+            .filter_map(|st| {
+                st.pos
+                    .map(|p| (p.qty as f64) * st.last_close * st.multiplier)
+            })
+            .sum()
+    }
+
+    fn apply_accounting(&mut self, ts: i64, bar_idx: usize) {
+        if !self.accounting.is_active() {
+            return;
+        }
+        let dt_years = if self.acct_prev_ts != 0 {
+            ((ts - self.acct_prev_ts).max(0) as f64) / (365.25 * 86_400.0 * 1e9)
+        } else {
+            0.0
+        };
+        self.acct_prev_ts = ts;
+        let mut long_notional = 0.0f64;
+        let mut short_notional = 0.0f64;
+        for st in &self.symbols {
+            if let Some(p) = st.pos {
+                let n = (p.qty as f64) * st.last_close * st.multiplier;
+                if p.side > 0 {
+                    long_notional += n;
+                } else {
+                    short_notional += n;
+                }
+            }
+        }
+        let cost = long_notional * self.accounting.financing_annual_rate * dt_years
+            + short_notional * self.accounting.short_borrow_rate * dt_years;
+        if cost.is_finite() && cost != 0.0 {
+            self.balance -= cost;
+        }
+        let gross = long_notional + short_notional;
+        if !self.acct_halted && gross > 0.0 {
+            if let Some(m) = self.accounting.maintenance_margin_pct {
+                if self.equity() <= gross * m {
+                    self.liquidate_all(ts, bar_idx);
+                    self.acct_halted = true;
+                }
+            }
+        }
+    }
+
+    fn liquidate_all(&mut self, ts: i64, bar_idx: usize) {
+        for si in 0..self.n_symbols {
+            let (pos_opt, tick, prec, fee_unit, last_close) = {
+                let st = &self.symbols[si];
+                (st.pos, st.tick, st.precision, st.fee_unit, st.last_close)
+            };
+            let Some(pos) = pos_opt else { continue };
+            let slip = self.slip_ticks as f64 * tick;
+            let raw = if pos.side > 0 {
+                last_close - slip
+            } else {
+                last_close + slip
+            };
+            let px = py_round(raw, prec);
+            let fee_exit = money_round(fee_unit * (pos.qty as f64));
+            self.close_position(
+                si,
+                pos.qty,
+                px,
+                ts,
+                fee_exit,
+                ExitReason::MarginCall,
+                bar_idx,
+            );
+            let st = &mut self.symbols[si];
+            st.pending_orders.clear();
+            st.pending_entry = false;
+            st.pending_exit = false;
+            st.bracket = None;
+            st.pending_child = None;
+            st.entry_ids.clear();
+        }
     }
 
     #[inline]
@@ -570,11 +728,121 @@ impl<'a> Sim<'a> {
         false
     }
 
+    fn trigger_bracket_on_snapshot(
+        &mut self,
+        si: usize,
+        snap: &L2BarSnapshot,
+        bar_idx: usize,
+        which_target: bool,
+    ) {
+        let (side, qty, prec, tick, fee_unit, queue_gate, target, stop) = {
+            let st = &self.symbols[si];
+            let Some(b) = st.bracket else { return };
+            if b.filled {
+                return;
+            }
+            let gate = which_target && st.l2_queue_position && b.target.is_some();
+            (
+                b.side,
+                b.qty,
+                st.precision,
+                st.tick,
+                st.fee_unit,
+                gate,
+                b.target,
+                b.stop,
+            )
+        };
+        let long = side == BUY;
+        let exit_side = if long { SELL } else { BUY };
+        let ts = self.ts[bar_idx];
+        let fee = money_round(fee_unit * (qty as f64));
+        let fill = if which_target {
+            let Some(t) = target else { return };
+            if queue_gate && !snap.has_liquidity_at(exit_side, t, qty as f64) {
+                return;
+            }
+            py_round(t, prec)
+        } else {
+            let Some(s) = stop else { return };
+            let vwap_fill = snap
+                .depth_vwap(exit_side, qty as f64)
+                .filter(|(_, filled, _)| *filled + 1e-9 >= qty as f64)
+                .map(|(vwap, _, _)| py_round(vwap, prec));
+            match vwap_fill {
+                Some(px) => px,
+                None => {
+                    let slip = (self.slip_ticks as f64) * tick;
+                    let raw = if long { s - slip } else { s + slip };
+                    py_round(raw, prec)
+                }
+            }
+        };
+        if let Some(b) = self.symbols[si].bracket.as_mut() {
+            b.filled = true;
+        }
+        self.symbols[si].bracket = None;
+        self.close_position(
+            si,
+            qty,
+            fill,
+            ts,
+            fee,
+            if which_target {
+                ExitReason::Target
+            } else {
+                ExitReason::Stop
+            },
+            bar_idx,
+        );
+    }
+
     fn process_ticks(&mut self, si: usize, bar_idx: usize) {
         let (o, h, l, c) = {
             let st = &self.symbols[si];
             (st.cur_o, st.cur_h, st.cur_l, st.cur_c)
         };
+        if self.symbols[si].l2_intrabar_replay {
+            if let Some(path) = self.symbols[si].l2_intrabar.and_then(|p| p.get(bar_idx)) {
+                if !path.is_empty() {
+                    for snap in path {
+                        let Some(b) = self.symbols[si].bracket else {
+                            break;
+                        };
+                        if !b.delivered || b.filled {
+                            continue;
+                        }
+                        let Some((bid, ask)) = snap.best_bid_ask() else {
+                            continue;
+                        };
+                        let long = b.side == BUY;
+                        let target_hit = b
+                            .target
+                            .map(|t| if long { bid >= t } else { ask <= t })
+                            .unwrap_or(false);
+                        let stop_hit = b
+                            .stop
+                            .map(|s| if long { bid <= s } else { ask >= s })
+                            .unwrap_or(false);
+                        if long {
+                            if target_hit {
+                                self.trigger_bracket_on_snapshot(si, snap, bar_idx, true);
+                            } else if stop_hit {
+                                self.trigger_bracket_on_snapshot(si, snap, bar_idx, false);
+                            }
+                        } else if stop_hit {
+                            self.trigger_bracket_on_snapshot(si, snap, bar_idx, false);
+                        } else if target_hit {
+                            self.trigger_bracket_on_snapshot(si, snap, bar_idx, true);
+                        }
+                    }
+                    let st = &mut self.symbols[si];
+                    st.last_raw = Some(c);
+                    st.book_close = c;
+                    return;
+                }
+            }
+        }
         let b_opt = self.symbols[si].bracket;
         if let Some(b) = b_opt {
             if b.delivered {
@@ -942,7 +1210,7 @@ impl<'a> Sim<'a> {
             let sx = sig.short_exit.get_fast(i);
             if pos.is_none() {
                 self.symbols[si].pending_exit = false;
-                if !self.symbols[si].pending_entry {
+                if !self.acct_halted && !self.symbols[si].pending_entry {
                     let side = if le && !se {
                         Some(BUY)
                     } else if se && !le {
@@ -950,7 +1218,19 @@ impl<'a> Sim<'a> {
                     } else {
                         None
                     };
-                    if let Some(side) = side {
+                    let im_ok = side.is_some_and(|_| {
+                        let qty = self.entry_qty(si);
+                        match self.accounting.initial_margin_pct {
+                            None => true,
+                            Some(pct) => {
+                                let new_notional = (qty as f64)
+                                    * self.symbols[si].last_close
+                                    * self.symbols[si].multiplier;
+                                self.equity() >= (self.gross_notional() + new_notional) * pct
+                            }
+                        }
+                    });
+                    if let Some(side) = side.filter(|_| im_ok) {
                         let qty = self.entry_qty(si);
                         self.oidc += 1;
                         let oid = self.oidc;
@@ -1047,6 +1327,14 @@ impl<'a> Sim<'a> {
             }
             if need_settle {
                 self.settle(ts, i);
+            }
+            if self.accounting.is_active() {
+                self.apply_accounting(ts, i);
+                self.eq[i] = self.equity();
+                if self.collect_series {
+                    self.positions[i] = self.combined_position_sign();
+                    self.cash[i] = self.balance;
+                }
             }
         }
     }
@@ -1248,6 +1536,8 @@ pub fn run_bar_engine(
             c: input.close,
             signals: input.signals,
             l2_snapshots: input.l2_snapshots,
+            l2_intrabar: input.l2_intrabar,
+            l2_intrabar_replay: input.l2_intrabar_replay,
             l2_liquidity_consumption: input.l2_liquidity_consumption,
             l2_queue_position: input.l2_queue_position,
             last_close: first_c,
@@ -1285,6 +1575,9 @@ pub fn run_bar_engine(
         slip_ticks: config.slippage_ticks.max(0),
         latency_ns: config.latency_ns.max(0),
         sizing: config.sizing,
+        accounting: config.accounting,
+        acct_prev_ts: 0,
+        acct_halted: false,
         oidc: 0,
         seq: 0,
         trades: Vec::with_capacity(256),
@@ -1489,5 +1782,142 @@ mod tests {
         assert_eq!(out.trades.len(), 4);
         let exits: Vec<i64> = out.trades.iter().map(|t| t.exit_ts_ns).collect();
         assert_eq!(exits, vec![ts[8], ts[14], ts[24], ts[32]]);
+    }
+
+    #[test]
+    fn accounting_financing_and_margin_call() {
+        let n = 6;
+        let day = 86_400_000_000_000i64;
+        let base = 1_767_571_200_000_000_000i64; // 2026-01-05 00:00 UTC
+        let ts: Vec<i64> = (0..n).map(|i| base + i as i64 * day).collect();
+        let o = [100.0, 100.0, 100.0, 100.0, 100.0, 100.0];
+        let h = [100.0, 100.0, 100.0, 100.0, 100.0, 100.0];
+        let l = [100.0, 100.0, 100.0, 100.0, 100.0, 100.0];
+        let c = [100.0, 100.0, 100.0, 100.0, 100.0, 100.0];
+        let mut le = [false; 6];
+        le[0] = true;
+        let lx = [false; 6];
+        let se = [false; 6];
+        let sx = [false; 6];
+        let sig = signals_from_bools(&le, &lx, &se, &sx).unwrap();
+        let base_cfg = EngineConfig {
+            init_cash: 1000.0,
+            latency_ns: 0,
+            slippage_ticks: 0,
+            ..Default::default()
+        };
+        let out0 = run_bar_engine(
+            &ts,
+            vec![SymbolInput::new(inst(), &o, &h, &l, &c, sig.clone())],
+            &base_cfg,
+        )
+        .unwrap();
+        let cfg = EngineConfig {
+            accounting: AccountingConfig {
+                financing_annual_rate: 3.65,
+                ..Default::default()
+            },
+            ..base_cfg
+        };
+        let out1 = run_bar_engine(
+            &ts,
+            vec![SymbolInput::new(inst(), &o, &h, &l, &c, sig.clone())],
+            &cfg,
+        )
+        .unwrap();
+        assert!(out1.final_equity < out0.final_equity - 1.0);
+
+        // Maintenance margin breach liquidates and halts new entries.
+        let falling = [100.0, 90.0, 80.0, 70.0, 60.0, 50.0];
+        let sig2 =
+            signals_from_bools(&[true, false, false, false, false, true], &lx, &se, &sx).unwrap();
+        let mcfg = EngineConfig {
+            init_cash: 100.0,
+            accounting: AccountingConfig {
+                maintenance_margin_pct: Some(0.4),
+                ..Default::default()
+            },
+            ..base_cfg
+        };
+        let out2 = run_bar_engine(
+            &ts,
+            vec![SymbolInput::new(
+                inst(),
+                &falling,
+                &falling,
+                &falling,
+                &falling,
+                sig2,
+            )],
+            &mcfg,
+        )
+        .unwrap();
+        assert_eq!(out2.trades.len(), 1);
+        assert_eq!(out2.trades[0].exit_reason, ExitReason::MarginCall);
+        // Default config is inactive and preserves baseline.
+        assert!(!AccountingConfig::default().is_active());
+    }
+
+    fn snap(ts_ns: i64, bid: f64, ask: f64, bqty: f64, aqty: f64) -> L2BarSnapshot {
+        let mut s = L2BarSnapshot {
+            ts_ns,
+            bid_len: 1,
+            ask_len: 1,
+            ..Default::default()
+        };
+        s.bids[0] = crate::l2::L2Level {
+            price: bid,
+            qty: bqty,
+        };
+        s.asks[0] = crate::l2::L2Level {
+            price: ask,
+            qty: aqty,
+        };
+        s
+    }
+
+    #[test]
+    fn intrabar_l2_bracket_stop_uses_depth_path_vwap() {
+        let n = 3;
+        let base = 1_700_000_000_000_000_000i64;
+        let ts: Vec<i64> = (0..n).map(|i| base + i as i64 * 1_000_000_000).collect();
+        let o = [100.0, 100.0, 100.0];
+        let h = [100.0, 101.0, 100.0];
+        let l = [100.0, 98.0, 100.0];
+        let c = [100.0, 100.0, 100.0];
+        let sig = signals_from_bools(&[true, false, false], &[false; 3], &[false; 3], &[false; 3])
+            .unwrap();
+        // Bar 1 bar-OHLC would stop at 98.0; chronological snapshots see bid
+        // 100.0 then 98.5 and stop fills at the snapshot depth-VWAP 98.5.
+        let bar_snaps: Vec<L2BarSnapshot> = vec![
+            snap(ts[0], 100.0, 100.25, 10.0, 10.0),
+            snap(ts[1], 100.0, 100.25, 10.0, 10.0),
+            snap(ts[2], 100.0, 100.25, 10.0, 10.0),
+        ];
+        let mut path0 = vec![];
+        let path1 = vec![
+            snap(ts[1] + 1, 100.0, 100.25, 10.0, 10.0),
+            snap(ts[1] + 2, 98.5, 98.75, 10.0, 10.0),
+        ];
+        let path2 = vec![];
+        path0.clear();
+        let paths = vec![path0, path1, path2];
+        let cfg = EngineConfig {
+            stop_ticks: Some(4.0),   // 1.0 point -> stop 99.0
+            target_ticks: Some(8.0), // 2.0 points -> target 102.0
+            init_cash: 1000.0,
+            latency_ns: 0,
+            slippage_ticks: 0,
+            mode: ExecutionMode::L2,
+            ..Default::default()
+        };
+        let mut input = SymbolInput::new(inst(), &o, &h, &l, &c, sig)
+            .with_l2(&bar_snaps, false, false)
+            .with_l2_intrabar(&paths, true);
+        input = input.with_l2_intrabar(&paths, true);
+        let out = run_bar_engine(&ts, vec![input], &cfg).unwrap();
+        assert_eq!(out.trades.len(), 1);
+        assert_eq!(out.trades[0].exit_reason, ExitReason::Stop);
+        assert!((out.trades[0].exit_price - 98.5).abs() < 1e-9);
     }
 }

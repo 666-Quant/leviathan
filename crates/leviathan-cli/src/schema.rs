@@ -62,7 +62,17 @@ pub fn schema_for(kind: &str) -> Result<Value, String> {
                     "properties": {
                         "mode": {"enum": ["bar", "tick", "l2", "options"]},
                         "latency_ms": {"type": "number", "minimum": 0},
-                        "tick_execution": {"type": "boolean"}
+                        "tick_execution": {"type": "boolean"},
+                        "intrabar_l2_replay": {"type": "boolean"}
+                    }
+                },
+                "accounting": {
+                    "type": "object", "additionalProperties": false,
+                    "properties": {
+                        "financing_annual_rate": {"type": "number", "minimum": 0},
+                        "short_borrow_rate": {"type": "number", "minimum": 0},
+                        "initial_margin_pct": {"type": ["number", "null"], "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+                        "maintenance_margin_pct": {"type": ["number", "null"], "exclusiveMinimum": 0, "exclusiveMaximum": 1}
                     }
                 },
                 "backtest": {
@@ -185,7 +195,7 @@ pub fn schema_for(kind: &str) -> Result<Value, String> {
                 "qty": {"type": "number"},
                 "fees": {"type": "number"},
                 "pnl": {"type": "number"},
-                "exit_reason": {"enum": ["signal", "stop", "target", "end_of_data"]},
+                "exit_reason": {"enum": ["signal", "stop", "target", "end_of_data", "margin_call"]},
                 "bars_held": {"type": "integer"}
             }
         })),

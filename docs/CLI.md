@@ -57,6 +57,24 @@ leviathan bench --scid /path/MESZ24-CME.scid [--bars 4000000] [--start 0] [--jso
   `peak_rss_mb`. `--mode tick` runs the tick engine on the real `.scid` record
   stream over legacy-compatible aggregated bars and reports `ticks`.
 
+### `leviathan stitch`
+
+```bash
+leviathan stitch --leg MNQH27-CME.scid --leg MNQZ26-CME.scid \
+  --roll-date 2026-09-18 --adjust ratio --roll-ref open \
+  --out /tmp/MNQ_continuous.parquet
+```
+
+- Loads ordered `.scid` or `.parquet` contract legs, slices each leg by CME
+  trading-day labels (`[previous roll date, next roll date)`), back-adjusts
+  earlier legs by `ratio` (default), `difference` or `none`, validates
+  monotonically increasing timestamps and writes a bar Parquet file.
+- Prints a JSON summary (`ok`, `legs`, `bars`, `first_ts`, `last_ts`, `out`,
+  `sha256`); `--roll-ref open|close` selects the next-leg reference price.
+- `spec.execution.intrabar_l2_replay=true` enables chronological in-bar L2
+  bracket replay (see `SEMANTICS.md`); `spec.accounting` configures optional
+  financing/borrow/margin accounting.
+
 ### `leviathan inspect`
 
 ```bash

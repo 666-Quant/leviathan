@@ -136,6 +136,178 @@ pub fn day_len_ns() -> i64 {
     NS_PER_DAY
 }
 
+// ---------------------------------------------------------------------------
+// CME product-group holiday / early-close schedule
+// ---------------------------------------------------------------------------
+
+pub const CME_PRODUCT_GROUPS: &[&str] = &[
+    "equity_index",
+    "interest_rates",
+    "energy",
+    "metals",
+    "fx",
+    "grains",
+    "livestock",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmeCloseStatus {
+    Normal,
+    Closed,
+    EarlyClose(u16),
+    EarlyHalt(u16),
+    ShortSession(u16),
+}
+
+impl CmeCloseStatus {
+    pub fn close_minute_ct(self) -> Option<u16> {
+        match self {
+            CmeCloseStatus::EarlyClose(m)
+            | CmeCloseStatus::EarlyHalt(m)
+            | CmeCloseStatus::ShortSession(m) => Some(m),
+            _ => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            CmeCloseStatus::Normal => "normal",
+            CmeCloseStatus::Closed => "closed",
+            CmeCloseStatus::EarlyClose(_) => "early_close",
+            CmeCloseStatus::EarlyHalt(_) => "early_halt",
+            CmeCloseStatus::ShortSession(_) => "short_session",
+        }
+    }
+}
+
+fn group_close_times(group: &str) -> Result<(u16, u16, u16, u16), String> {
+    // Returns (halt_min, christmas_eve_min, black_friday_min, good_friday_min)
+    // in minutes of day America/Chicago.
+    let hm = |h: u16, m: u16| h * 60 + m;
+    match group {
+        "equity_index" => Ok((hm(12, 0), hm(12, 15), hm(12, 15), hm(8, 15))),
+        "interest_rates" => Ok((hm(12, 0), hm(12, 15), hm(12, 15), hm(10, 15))),
+        "energy" | "metals" => Ok((hm(13, 0), hm(12, 45), hm(13, 45), hm(0, 0))),
+        "fx" => Ok((hm(12, 0), hm(12, 45), hm(13, 45), hm(10, 15))),
+        "grains" | "livestock" => Ok((hm(12, 5), hm(12, 5), hm(12, 5), hm(0, 0))),
+        other => Err(format!("unknown CME product group {other:?}")),
+    }
+}
+
+fn observed_weekday(d: NaiveDate) -> NaiveDate {
+    match d.weekday() {
+        Weekday::Sat => d - Duration::days(1),
+        Weekday::Sun => d + Duration::days(1),
+        _ => d,
+    }
+}
+
+fn nth_weekday(year: i32, month: u32, weekday: Weekday, n: u32) -> NaiveDate {
+    let first = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+    let first_wd = first.weekday().num_days_from_monday();
+    let target = weekday.num_days_from_monday();
+    let offset = (target + 7 - first_wd) % 7;
+    first + Duration::days((offset + 7 * (n - 1)) as i64)
+}
+
+fn last_weekday(year: i32, month: u32, weekday: Weekday) -> NaiveDate {
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let mut d = NaiveDate::from_ymd_opt(ny, nm, 1).unwrap() - Duration::days(1);
+    while d.weekday() != weekday {
+        d -= Duration::days(1);
+    }
+    d
+}
+
+/// Gregorian Easter Sunday (Meeus/Jones/Butcher algorithm).
+fn easter_sunday(year: i32) -> NaiveDate {
+    let y = year as i64;
+    let a = y % 19;
+    let b = y / 100;
+    let c = y % 100;
+    let d = b / 4;
+    let e = b % 4;
+    let f = (b + 8) / 25;
+    let g = (b - f + 1) / 3;
+    let h = (19 * a + b - d - g + 15) % 30;
+    let i = c / 4;
+    let k = c % 4;
+    let l = (32 + 2 * e + 2 * i - h - k) % 7;
+    let m = (a + 11 * h + 22 * l) / 451;
+    let month = ((h + l - 7 * m + 114) / 31) as u32;
+    let day = (((h + l - 7 * m + 114) % 31) + 1) as u32;
+    NaiveDate::from_ymd_opt(year, month, day).unwrap()
+}
+
+/// CME Globex session close status for a calendar date and product group.
+///
+/// Encodes the CME published 2026 pattern: New Year's/Christmas closed;
+/// MLK/Presidents/Memorial/Juneteenth/Independence/Labor/Thanksgiving early
+/// halts; day-after-Thanksgiving and Christmas Eve early closes; Good Friday
+/// short session for equity/rates/FX (closed for energy/metals/grains/livestock).
+/// CME finalizes holiday hours near each date; this is a deterministic rule
+/// helper, not a live exchange feed.
+pub fn cme_session_status(day: NaiveDate, product_group: &str) -> Result<CmeCloseStatus, String> {
+    let group = product_group.trim().to_ascii_lowercase();
+    let (halt, xmas_eve, black_friday, good_friday) = group_close_times(&group)?;
+    let y = day.year();
+    if day == observed_weekday(NaiveDate::from_ymd_opt(y, 1, 1).unwrap())
+        || day == observed_weekday(NaiveDate::from_ymd_opt(y, 12, 25).unwrap())
+    {
+        return Ok(CmeCloseStatus::Closed);
+    }
+    if day == nth_weekday(y, 1, Weekday::Mon, 3)
+        || day == nth_weekday(y, 2, Weekday::Mon, 3)
+        || day == last_weekday(y, 5, Weekday::Mon)
+        || (y >= 2022 && day == observed_weekday(NaiveDate::from_ymd_opt(y, 6, 19).unwrap()))
+        || day == observed_weekday(NaiveDate::from_ymd_opt(y, 7, 4).unwrap())
+        || day == nth_weekday(y, 9, Weekday::Mon, 1)
+        || day == nth_weekday(y, 11, Weekday::Thu, 4)
+    {
+        return Ok(CmeCloseStatus::EarlyHalt(halt));
+    }
+    let good = easter_sunday(y) - Duration::days(2);
+    if day == good {
+        if matches!(group.as_str(), "energy" | "metals" | "grains" | "livestock") {
+            return Ok(CmeCloseStatus::Closed);
+        }
+        return Ok(CmeCloseStatus::ShortSession(good_friday));
+    }
+    let thanksgiving = nth_weekday(y, 11, Weekday::Thu, 4);
+    if day == thanksgiving + Duration::days(1) {
+        return Ok(CmeCloseStatus::EarlyClose(black_friday));
+    }
+    let xmas_eve_date = NaiveDate::from_ymd_opt(y, 12, 24).unwrap();
+    if day == xmas_eve_date
+        && xmas_eve_date.weekday() != Weekday::Sat
+        && xmas_eve_date.weekday() != Weekday::Sun
+    {
+        return Ok(CmeCloseStatus::EarlyClose(xmas_eve));
+    }
+    Ok(CmeCloseStatus::Normal)
+}
+
+/// Sorted early-close/short-session dates with close minute (CT) for a year.
+pub fn cme_early_close_days(
+    year: i32,
+    product_group: &str,
+) -> Result<Vec<(NaiveDate, u16)>, String> {
+    let start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
+    let end = NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap();
+    let mut out = Vec::new();
+    let mut d = start;
+    while d < end {
+        if let Some(m) = cme_session_status(d, product_group)?.close_minute_ct() {
+            out.push((d, m));
+        }
+        d += Duration::days(1);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +358,60 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2024, 7, 9).unwrap();
         let start = trading_day_start_ns(day);
         assert_eq!(trading_day(start), day);
+    }
+
+    #[test]
+    fn cme_product_half_day_schedule() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        assert_eq!(
+            cme_session_status(d(2026, 1, 1), "equity_index").unwrap(),
+            CmeCloseStatus::Closed
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 1, 19), "equity_index").unwrap(),
+            CmeCloseStatus::EarlyHalt(720)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 4, 3), "equity_index").unwrap(),
+            CmeCloseStatus::ShortSession(495)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 6, 19), "equity_index").unwrap(),
+            CmeCloseStatus::EarlyHalt(720)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 7, 3), "equity_index").unwrap(),
+            CmeCloseStatus::EarlyHalt(720)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 11, 27), "equity_index").unwrap(),
+            CmeCloseStatus::EarlyClose(735)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 12, 24), "equity_index").unwrap(),
+            CmeCloseStatus::EarlyClose(735)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 12, 25), "equity_index").unwrap(),
+            CmeCloseStatus::Closed
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 12, 31), "equity_index").unwrap(),
+            CmeCloseStatus::Normal
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 4, 3), "energy").unwrap(),
+            CmeCloseStatus::Closed
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 12, 24), "energy").unwrap(),
+            CmeCloseStatus::EarlyClose(765)
+        );
+        assert_eq!(
+            cme_session_status(d(2026, 11, 27), "grains").unwrap(),
+            CmeCloseStatus::EarlyClose(725)
+        );
+        assert!(cme_early_close_days(2026, "equity_index").unwrap().len() >= 9);
+        assert!(cme_session_status(d(2026, 1, 1), "bogus").is_err());
     }
 }

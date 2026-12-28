@@ -149,6 +149,7 @@ pub unsafe extern "C" fn leviathan_stage2_run(
             sizing: spec.risk.sizing.to_core().map_err(|e| (ERR_INPUT, e))?,
             mode: ExecutionMode::Bar,
             collect_series: false,
+            accounting: Default::default(),
         };
         let out = run_bar_engine(
             &bars.ts,

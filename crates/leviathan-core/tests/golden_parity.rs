@@ -113,6 +113,7 @@ fn run_fixture(path: &PathBuf) {
         sizing,
         mode: ExecutionMode::Bar,
         collect_series: true,
+        accounting: Default::default(),
     };
     let inputs: Vec<SymbolInput<'_>> = persistent
         .iter()
