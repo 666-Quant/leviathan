@@ -135,7 +135,7 @@
 - Raw `.scid`/`.depth` files are not committed to this public repo;
   `tests/real_data/` contains only oracle summaries/specs. Tests activate with
   `LEVIATHAN_REAL_SCID`.
-- Release `v0.3.0` packages the `leviathan` binary plus the
+- Release `v0.3.1` packages the `leviathan` binary plus the
   `libleviathan_bridge` and `libleviathan_stage2` shared libraries; crates.io
   publication is still pending (manual token/owner step).
 - Fuzz targets run as a bounded nightly-fuzzer smoke job in CI (200 runs per

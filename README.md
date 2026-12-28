@@ -18,11 +18,11 @@ PBO/CSCV.
 - **Binary:** `leviathan`
 - **Crates:** `leviathan-core`, `leviathan-data`, `leviathan-strategy`, `leviathan-metrics`, `leviathan-cli`, `leviathan-ffi`, `leviathan-bridge`
 - **License:** MIT (copyright 2026 666-Quant; see `LICENSE` and `THIRD_PARTY_NOTICES.md`)
-- **Version:** `0.3.0`
+- **Version:** `0.3.1`
 
 ## Features
 
-| Area | v0.3.0 status |
+| Area | v0.3.1 status |
 |---|---|
 | Language / packaging | 100% Rust workspace; single `leviathan` binary; optional C ABI cdylib (`leviathan_stage2`) |
 | Python | None (no Python files, PyO3, NumPy, pandas or Jupyter in this repo) |

@@ -49,8 +49,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp target/${{ matrix.target }}/release/leviathan dist/leviathan
-          cp target/${{ matrix.target }}/release/libleviathan_bridge.* dist/
-          cp target/${{ matrix.target }}/release/libleviathan_stage2.* dist/
+          for lib in libleviathan_bridge libleviathan_stage2; do
+            for f in target/${{ matrix.target }}/release/${lib}.*; do
+              case "$f" in
+                *.so|*.dylib) cp "$f" dist/ ;;
+              esac
+            done
+          done
           cp LICENSE README.md THIRD_PARTY_NOTICES.md dist/
           tar -C dist -czf ${{ matrix.archive }} .
           sha256sum ${{ matrix.archive }} > ${{ matrix.archive }}.sha256

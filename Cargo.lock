@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-bridge"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "leviathan-core",
  "serde_json",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "leviathan-core",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rayon",
  "serde",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-data"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-ffi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "leviathan-core",
  "leviathan-data",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-metrics"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "leviathan-core",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "leviathan-strategy"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "leviathan-core",
  "leviathan-data",
